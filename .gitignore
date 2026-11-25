@@ -1,0 +1,17 @@
+# .NET
+bin/
+obj/
+publish/
+
+# пользовательские
+*.user
+*.suo
+.vs/
+
+# артефакты сборки лаунчера
+dist/
+
+# системные
+Thumbs.db
+desktop.ini
+.DS_Store
