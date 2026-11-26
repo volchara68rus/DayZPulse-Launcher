@@ -21,9 +21,10 @@ public sealed class TelemetryService
 
     /// <summary>Собирает отчёт и, если включена телеметрия, отправляет в панель.</summary>
     public async Task<(bool Sent, string? Error)> ReportAsync(
-        LauncherConfig config, string action, IReadOnlyList<string> installedMods, LocalSettings settings)
+        ServerEntry server, CheckInfo check, string action,
+        IReadOnlyList<string> installedMods, LocalSettings settings)
     {
-        var telemetry = config.Telemetry;
+        var telemetry = server.Telemetry;
 
         var payload = new Dictionary<string, object?>
         {
@@ -42,9 +43,9 @@ public sealed class TelemetryService
             payload["system"] = CollectSystem();
         }
 
-        if (config.Check.Enabled)
+        if (check.Enabled)
         {
-            payload["checks"] = RunChecks(config);
+            payload["checks"] = RunChecks(check);
         }
 
         if (!telemetry.Enabled || string.IsNullOrWhiteSpace(telemetry.Url))
@@ -137,14 +138,14 @@ public sealed class TelemetryService
     }
 
     /// <summary>Проверки процессов на известные читы/инжекторы.</summary>
-    public static Dictionary<string, object?> RunChecks(LauncherConfig config)
+    public static Dictionary<string, object?> RunChecks(CheckInfo check)
     {
         var result = new Dictionary<string, object?>();
 
-        if (config.Check.Processes)
+        if (check.Processes)
         {
-            var blocked = config.Check.BlockedProcesses.Count > 0
-                ? config.Check.BlockedProcesses.ToArray()
+            var blocked = check.BlockedProcesses.Count > 0
+                ? check.BlockedProcesses.ToArray()
                 : DefaultBlockedProcesses;
 
             var found = new List<string>();
@@ -180,7 +181,7 @@ public sealed class TelemetryService
             result["processesClean"] = found.Count == 0;
         }
 
-        if (config.Check.GameFiles)
+        if (check.GameFiles)
         {
             // Сверку хешей файлов добавим отдельно (нужен список эталонов).
             result["gameFilesChecked"] = false;

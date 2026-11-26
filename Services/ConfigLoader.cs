@@ -19,12 +19,89 @@ public static class ConfigLoader
         WriteIndented = true
     };
 
+    /// <summary>
+    /// Маркер вшитого конфига: панель дописывает его (метку и JSON) в конец
+    /// собранного exe, а лаунчер читает прямо из своего файла. Загрузчик и
+    /// .NET-рантайм данные в конце образа игнорируют, поэтому exe продолжает
+    /// запускаться, а игроку не нужно ничего вводить.
+    /// </summary>
+    private const string EmbeddedMarker = "\n<<<DZP_LAUNCHER_CONFIG_V1>>>\n";
+
     /// <summary>Папка настроек лаунчера в профиле пользователя.</summary>
     public static string SettingsDir =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DayZPulseLauncher");
 
     private static string SettingsPath => Path.Combine(SettingsDir, "settings.json");
     private static string CachePath => Path.Combine(SettingsDir, "launcher.cache.json");
+
+    /// <summary>
+    /// Пробует прочитать конфиг, вшитый в сам exe (сборка панели). Возвращает
+    /// null, если запущен обычный exe без вшитого конфига.
+    /// </summary>
+    public static LauncherConfig? TryReadEmbedded()
+    {
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe))
+            {
+                return null;
+            }
+
+            var marker = System.Text.Encoding.UTF8.GetBytes(EmbeddedMarker);
+
+            using var stream = new FileStream(exe, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            var length = stream.Length;
+
+            // Конфиг невелик: смотрим только хвост файла.
+            const int tailSize = 4 * 1024 * 1024;
+            var start = Math.Max(0, length - tailSize);
+            stream.Seek(start, SeekOrigin.Begin);
+
+            var buffer = new byte[length - start];
+            stream.ReadExactly(buffer);
+
+            // Ищем последнее вхождение маркера: если exe пересобирали поверх
+            // старого, актуален хвост.
+            var at = LastIndexOf(buffer, marker);
+            if (at < 0)
+            {
+                return null;
+            }
+
+            var jsonStart = at + marker.Length;
+            var json = System.Text.Encoding.UTF8.GetString(buffer, jsonStart, buffer.Length - jsonStart).Trim();
+            return json.Length == 0 ? null : JsonSerializer.Deserialize<LauncherConfig>(json, Options);
+        }
+        catch
+        {
+            // Без вшитого конфига — обычный сценарий ручного запуска.
+            return null;
+        }
+    }
+
+    private static int LastIndexOf(byte[] haystack, byte[] needle)
+    {
+        for (var i = haystack.Length - needle.Length; i >= 0; i--)
+        {
+            var match = true;
+            for (var j = 0; j < needle.Length; j++)
+            {
+                if (haystack[i + j] != needle[j])
+                {
+                    match = false;
+                    break;
+                }
+            }
+
+            if (match)
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
 
     /// <summary>Читает конфиг из источника (URL или локальный путь).</summary>
     public static async Task<(LauncherConfig? Config, string? Error)> LoadAsync(string source)

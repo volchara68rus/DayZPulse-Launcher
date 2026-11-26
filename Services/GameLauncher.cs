@@ -12,17 +12,15 @@ public static class GameLauncher
     public sealed record LaunchResult(bool Started, int ProcessId, string CommandLine, string? Error);
 
     /// <summary>
-    /// Формирует и запускает команду. <paramref name="modArgument"/> — готовая
-    /// строка <c>-mod=</c> (может быть пустой).
+    /// Формирует и запускает команду для выбранного сервера.
+    /// <paramref name="modArgument"/> — готовая строка <c>-mod=</c> (может быть пустой).
     /// </summary>
     public static LaunchResult Launch(
-        LauncherConfig config,
+        ServerEntry server,
         string gameExe,
         string? modArgument,
         string playerName)
     {
-        var server = config.Server;
-
         var args = new List<string>();
 
         if (!string.IsNullOrWhiteSpace(server.Connect))
