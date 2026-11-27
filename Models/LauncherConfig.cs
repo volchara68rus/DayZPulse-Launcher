@@ -33,6 +33,9 @@ public sealed class ServerEntry
     /// <summary>Цвет метки в списке (HEX).</summary>
     public string Color { get; set; } = "#3fb950";
 
+    /// <summary>Обложка карточки: URL или путь к картинке. Пусто — градиент.</summary>
+    public string Cover { get; set; } = "";
+
     public string Connect { get; set; } = "";
     public int Port { get; set; } = 2302;
     public string Password { get; set; } = "";

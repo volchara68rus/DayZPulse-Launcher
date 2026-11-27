@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
+using DayZPulseLauncher.Controls;
 using DayZPulseLauncher.Models;
 using DayZPulseLauncher.Services;
 
@@ -44,7 +45,7 @@ public sealed class MainForm : Form
 
     private readonly Panel _modsHead = new();
     private readonly ListView _mods = new();
-    private readonly Button _subscribe = new();
+    private readonly FlatButton _subscribe = new();
 
     private readonly Label _infoNews = new();
     private readonly LinkLabel _website = new();
@@ -53,14 +54,15 @@ public sealed class MainForm : Form
     private readonly TextBox _playerName = new();
     private readonly CheckBox _accept = new();
     private readonly TextBox _configUrl = new();
-    private readonly Button _loadConfig = new();
+    private readonly FlatButton _loadConfig = new();
     private readonly Label _gamePath = new();
 
     private readonly Label _status = new();
     private readonly Label _version = new();
 
-    private readonly List<(Button Button, string View)> _nav = [];
-    private readonly List<(Button Button, string View)> _tabButtons = [];
+    private readonly List<(FlatButton Button, string View)> _nav = [];
+    private readonly List<(FlatButton Button, string View)> _tabButtons = [];
+    private ScrollHost _cardsHost = null!;
 
     // -------------------------------------------------------------- состояние
 
@@ -75,9 +77,16 @@ public sealed class MainForm : Form
     public MainForm()
     {
         Text = "DayZ Pulse Launcher";
+
+        // Своя рамка: системный заголовок убираем полностью — он и выдаёт
+        // «обычный WinForms». Кнопки, перетаскивание и изменение размера
+        // делаем сами (см. BuildTitleBar/WndProc).
+        FormBorderStyle = FormBorderStyle.None;
+        Padding = new Padding(1);
+
         Width = 1120;
         Height = 700;
-        MinimumSize = new Size(900, 580);
+        MinimumSize = new Size(920, 600);
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Bg;
         ForeColor = Txt;
@@ -89,28 +98,114 @@ public sealed class MainForm : Form
         Shown += async (_, _) => await InitializeAsync();
     }
 
-    /// <summary>Тёмная полоса заголовка окна (как у референса).</summary>
+    /// <summary>
+    /// Тёмная полоса заголовка, тень окна и скруглённые углы. Для безрамочного
+    /// окна задаём класс с тенью и просим DWM скруглить углы.
+    /// </summary>
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var cp = base.CreateParams;
+            cp.ClassStyle |= 0x00020000; // CS_DROPSHADOW
+            return cp;
+        }
+    }
+
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
 
         try
         {
-            // 20 — Windows 11/10 1809+, 19 — ранние сборки 10.
-            var enabled = 1;
-            if (DwmSetWindowAttribute(Handle, 20, ref enabled, sizeof(int)) != 0)
+            var dark = 1;
+            if (DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int)) != 0)
             {
-                DwmSetWindowAttribute(Handle, 19, ref enabled, sizeof(int));
+                DwmSetWindowAttribute(Handle, 19, ref dark, sizeof(int));
             }
+
+            // DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2 (Windows 11).
+            var round = 2;
+            DwmSetWindowAttribute(Handle, 33, ref round, sizeof(int));
         }
         catch
         {
-            // Тёмная полоса не критична: останется системная.
+            // Оформление не критично: останется прямоугольное окно с тенью.
         }
     }
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+    [DllImport("user32.dll")]
+    private static extern bool ReleaseCapture();
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    private const int WM_NCLBUTTONDOWN = 0x00A1;
+    private const int WM_NCHITTEST = 0x0084;
+    private const int HTCLIENT = 1;
+    private const int HTCAPTION = 2;
+    private const int HTLEFT = 10;
+    private const int HTRIGHT = 11;
+    private const int HTTOP = 12;
+    private const int HTTOPLEFT = 13;
+    private const int HTTOPRIGHT = 14;
+    private const int HTBOTTOM = 15;
+    private const int HTBOTTOMLEFT = 16;
+    private const int HTBOTTOMRIGHT = 17;
+
+    /// <summary>Изменение размера безрамочного окна за края и углы.</summary>
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == WM_NCHITTEST)
+        {
+            base.WndProc(ref m);
+            if ((int)m.Result == HTCLIENT)
+            {
+                const int grip = 6;
+                var raw = m.LParam.ToInt32();
+                var screen = new Point((short)(raw & 0xFFFF), (short)((raw >> 16) & 0xFFFF));
+                var p = PointToClient(screen);
+
+                var left = p.X <= grip;
+                var right = p.X >= ClientSize.Width - grip;
+                var top = p.Y <= grip;
+                var bottom = p.Y >= ClientSize.Height - grip;
+
+                var hit = (left, right, top, bottom) switch
+                {
+                    (true, _, true, _) => HTTOPLEFT,
+                    (_, true, true, _) => HTTOPRIGHT,
+                    (true, _, _, true) => HTBOTTOMLEFT,
+                    (_, true, _, true) => HTBOTTOMRIGHT,
+                    (true, _, _, _) => HTLEFT,
+                    (_, true, _, _) => HTRIGHT,
+                    (_, _, true, _) => HTTOP,
+                    (_, _, _, true) => HTBOTTOM,
+                    _ => HTCLIENT
+                };
+
+                if (hit != HTCLIENT)
+                {
+                    m.Result = (IntPtr)hit;
+                    return;
+                }
+            }
+
+            return;
+        }
+
+        base.WndProc(ref m);
+    }
+
+    /// <summary>Тянет окно: вызывается по нажатию на свою полосу заголовка.</summary>
+    private void DragWindow()
+    {
+        ReleaseCapture();
+        SendMessage(Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
+    }
 
     // ================================================================== вёрстка
 
@@ -119,13 +214,78 @@ public sealed class MainForm : Form
         _root = new BackdropPanel(() => _background) { Dock = DockStyle.Fill };
         Controls.Add(_root);
 
+        // Тело списка серверов прокручивается своим тонким скроллбаром —
+        // системный светлый не вписывается в тёмное оформление.
+        _cardsHost = new ScrollHost();
+
+        // Порядок добавления задаёт докинг (последний добавляется первым):
+        // сначала содержимое (Fill), затем меню (Left), затем нижняя и верхняя
+        // полосы — иначе меню и тело займут место под шапкой.
         BuildSidebar();
         BuildBody();
-        BuildStatusBar();
-
         _root.Controls.Add(_body);
         _root.Controls.Add(_sidebar);
+        BuildStatusBar();
+        BuildTitleBar();
     }
+
+    /// <summary>
+    /// Своя полоса заголовка: название, перетаскивание окна и кнопки
+    /// свернуть/закрыть. Заменяет системный заголовок Windows.
+    /// </summary>
+    private void BuildTitleBar()
+    {
+        var bar = new Panel { Dock = DockStyle.Top, Height = 40, BackColor = Color.Transparent };
+
+        // Всё, кроме кнопок, тянет окно.
+        bar.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) DragWindow(); };
+
+        var title = new Label
+        {
+            Text = "DayZ Pulse Launcher",
+            AutoSize = true,
+            ForeColor = Txt3,
+            BackColor = Color.Transparent,
+            Font = new Font("Segoe UI", 9f)
+        };
+        title.Location = new Point(14, 12);
+        title.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) DragWindow(); };
+        bar.Controls.Add(title);
+
+        var close = WindowButton("✕");
+        close.Click += (_, _) => Close();
+
+        var min = WindowButton("—");
+        min.Click += (_, _) => WindowState = FormWindowState.Minimized;
+
+        close.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        min.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        close.SetBounds(ClientSize.Width - 46, 0, 46, 40);
+        min.SetBounds(ClientSize.Width - 92, 0, 46, 40);
+
+        bar.Controls.Add(close);
+        bar.Controls.Add(min);
+
+        bar.Resize += (_, _) =>
+        {
+            close.SetBounds(bar.ClientSize.Width - 46, 0, 46, 40);
+            min.SetBounds(bar.ClientSize.Width - 92, 0, 46, 40);
+        };
+
+        // Полосу держим поверх остальных (докится первой).
+        _root.Controls.Add(bar);
+    }
+
+    /// <summary>Кнопка окна (свернуть/закрыть) — плоская, с подсветкой.</summary>
+    private static FlatButton WindowButton(string glyph) => new()
+    {
+        Text = glyph,
+        ForeColor = Txt2,
+        Font = new Font("Segoe UI", 10f),
+        Radius = 0,
+        HoverBack = Color.FromArgb(70, 255, 255, 255),
+        DownBack = Color.FromArgb(120, 255, 255, 255)
+    };
 
     private void BuildSidebar()
     {
@@ -242,25 +402,62 @@ public sealed class MainForm : Form
         _serversView.BackColor = Color.Transparent;
         _serversView.Padding = new Padding(0, 8, 0, 0);
 
-        _cards.Dock = DockStyle.Fill;
+        // Список серверов расставляется вручную (см. LayoutCards): FlowLayoutPanel
+        // с переносом внутри контейнера прокрутки считает высоту ненадёжно.
         _cards.BackColor = Color.Transparent;
-        _cards.AutoScroll = true;
-        _cards.WrapContents = true;
-        _cards.FlowDirection = FlowDirection.LeftToRight;
-        _serversView.Controls.Add(_cards);
+
+        _cardsHost.Dock = DockStyle.Fill;
+        _cardsHost.Host(_cards);
+        _cardsHost.Resize += (_, _) => LayoutCards();
+        _serversView.Controls.Add(_cardsHost);
 
         _content.Controls.Add(_serversView);
+    }
+
+    /// <summary>
+    /// Раскладка карточек серверов сеткой с переносом по ширине. Высота панели
+    /// подгоняется под содержимое — по ней работает прокрутка.
+    /// </summary>
+    private void LayoutCards()
+    {
+        const int gap = 18;
+        var available = Math.Max(200, _cardsHost.ClientSize.Width - _cardsHost.Padding.Right);
+
+        var x = 0;
+        var y = 0;
+        var rowHeight = 0;
+
+        foreach (Control card in _cards.Controls)
+        {
+            if (x > 0 && x + card.Width > available)
+            {
+                x = 0;
+                y += rowHeight + gap;
+                rowHeight = 0;
+            }
+
+            card.Location = new Point(x, y);
+            x += card.Width + gap;
+            rowHeight = Math.Max(rowHeight, card.Height);
+        }
+
+        _cards.Height = y + rowHeight + gap;
+        _cards.Width = available;
+        _cardsHost.Refresh();
     }
 
     private void BuildModsView()
     {
         _modsView.Dock = DockStyle.Fill;
-        _modsView.BackColor = Color.Transparent;
-        _modsView.Padding = new Padding(4, 10, 4, 4);
+
+        // Плотный тёмный фон: иначе сквозь список просвечивает картинка фона
+        // и появляются светлые полосы между строками.
+        _modsView.BackColor = Card;
+        _modsView.Padding = new Padding(4, 10, 4, 10);
 
         _modsHead.Dock = DockStyle.Top;
         _modsHead.Height = 48;
-        _modsHead.BackColor = Color.Transparent;
+        _modsHead.BackColor = Card;
 
         var caption = new Label
         {
@@ -273,11 +470,11 @@ public sealed class MainForm : Form
         _modsHead.Controls.Add(caption);
 
         _subscribe.Text = "Подписаться на отсутствующие";
-        _subscribe.FlatStyle = FlatStyle.Flat;
-        _subscribe.FlatAppearance.BorderColor = Line;
         _subscribe.BackColor = Card2;
         _subscribe.ForeColor = Txt;
-        _subscribe.Cursor = Cursors.Hand;
+        _subscribe.BorderColor = Line;
+        _subscribe.Radius = 8;
+        _subscribe.HoverBack = Color.FromArgb(30, 255, 255, 255);
         _subscribe.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         _subscribe.Click += (_, _) => OpenMissingInSteam();
 
@@ -293,10 +490,54 @@ public sealed class MainForm : Form
         _mods.Font = new Font("Segoe UI", 9.5f);
         _mods.Dock = DockStyle.Fill;
 
+        // Рисуем список сами: системная отрисовка ListView светлая и выдаёт
+        // «родной» WinForms даже в тёмной теме.
+        _mods.OwnerDraw = true;
+        _mods.DrawColumnHeader += (_, e) =>
+        {
+            using var bg = new SolidBrush(Card2);
+            e.Graphics.FillRectangle(bg, e.Bounds);
+            using var line = new Pen(Line);
+            e.Graphics.DrawLine(line, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
+            e.Graphics.DrawLine(line, e.Bounds.Right - 1, e.Bounds.Top, e.Bounds.Right - 1, e.Bounds.Bottom);
+            TextRenderer.DrawText(e.Graphics, e.Header!.Text, _mods.Font, e.Bounds,
+                Txt3, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
+        };
+
+        _mods.DrawItem += (_, e) =>
+        {
+            // Полная отрисовка строки: колонку рисуем все в DrawSubItem.
+            e.DrawDefault = false;
+        };
+
+        _mods.DrawSubItem += (_, e) =>
+        {
+            // Фон строки всегда тёмный: список информационный, выделение не
+            // используем (иначе ListView сам добавляет светлую подсветку).
+            using (var bg = new SolidBrush(Card))
+            {
+                e.Graphics.FillRectangle(bg, e.Bounds);
+            }
+
+            var color = e.SubItem!.ForeColor == Color.Empty ? Txt : e.SubItem.ForeColor;
+            var mono = e.ColumnIndex == 1;
+            var font = mono ? new Font("Consolas", 9.5f) : _mods.Font;
+
+            TextRenderer.DrawText(e.Graphics, e.SubItem!.Text, font, e.Bounds,
+                color, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix |
+                TextFormatFlags.EndEllipsis);
+
+            if (mono)
+            {
+                font.Dispose();
+            }
+        };
+
         _modsView.Controls.Add(_mods);
         _modsView.Controls.Add(_modsHead);
 
         _modsHead.Resize += (_, _) => _subscribe.SetBounds(_modsHead.ClientSize.Width - 232, 8, 226, 34);
+        _modsHead.Controls.Add(_subscribe);
 
         _content.Controls.Add(_modsView);
     }
@@ -304,7 +545,7 @@ public sealed class MainForm : Form
     private void BuildInfoView()
     {
         _infoView.Dock = DockStyle.Fill;
-        _infoView.BackColor = Color.Transparent;
+        _infoView.BackColor = Card;
         _infoView.Padding = new Padding(4, 10, 4, 10);
 
         var caption = new Label
@@ -360,7 +601,7 @@ public sealed class MainForm : Form
     private void BuildSettingsView()
     {
         _settingsView.Dock = DockStyle.Fill;
-        _settingsView.BackColor = Color.Transparent;
+        _settingsView.BackColor = Card;
         _settingsView.Padding = new Padding(4, 10, 4, 4);
         _settingsView.AutoScroll = true;
 
@@ -395,11 +636,11 @@ public sealed class MainForm : Form
         _configUrl.SetBounds(6, 182, 520, 28);
 
         _loadConfig.Text = "Загрузить";
-        _loadConfig.FlatStyle = FlatStyle.Flat;
-        _loadConfig.FlatAppearance.BorderColor = Line;
-        _loadConfig.BackColor = Card2;
         _loadConfig.ForeColor = Txt;
-        _loadConfig.Cursor = Cursors.Hand;
+        _loadConfig.BackColor = Card2;
+        _loadConfig.BorderColor = Line;
+        _loadConfig.Radius = 8;
+        _loadConfig.HoverBack = Card2;
         _loadConfig.SetBounds(534, 182, 120, 28);
         _loadConfig.Click += async (_, _) => await LoadConfigAsync();
 
@@ -455,39 +696,37 @@ public sealed class MainForm : Form
     };
 
     /// <summary>Пункт бокового меню.</summary>
-    private Button CreateNavButton(string text, string view)
+    private FlatButton CreateNavButton(string text, string view)
     {
-        var button = new Button
+        var button = new FlatButton
         {
             Text = text,
             TextAlign = ContentAlignment.MiddleLeft,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Color.Transparent,
+            TextPadding = 16,
             ForeColor = Txt2,
-            Cursor = Cursors.Hand,
-            Padding = new Padding(14, 0, 0, 0),
-            Font = new Font("Segoe UI", 10f)
+            Font = new Font("Segoe UI", 10f),
+            Radius = 8,
+            HoverBack = Color.FromArgb(26, 255, 255, 255),
+            SelectedBack = Blend(_accent, Bg, 0.78f)
         };
 
-        button.FlatAppearance.BorderSize = 0;
         button.Click += (_, _) => ShowView(view);
         return button;
     }
 
     /// <summary>Вкладка над содержимым.</summary>
-    private Button CreateTabButton(string text, string view)
+    private FlatButton CreateTabButton(string text, string view)
     {
-        var button = new Button
+        var button = new FlatButton
         {
             Text = text,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Color.Transparent,
             ForeColor = Txt3,
-            Cursor = Cursors.Hand,
-            Font = new Font("Segoe UI", 9f, FontStyle.Bold)
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold),
+            Radius = 6,
+            HoverBack = Color.FromArgb(24, 255, 255, 255),
+            SelectedBack = Blend(_accent, Bg, 0.7f)
         };
 
-        button.FlatAppearance.BorderSize = 0;
         button.Click += (_, _) => ShowView(view);
         return button;
     }
@@ -503,17 +742,23 @@ public sealed class MainForm : Form
         _infoView.Visible = view == "info";
         _settingsView.Visible = view == "settings";
 
+        // Панель карточек могла измениться по ширине, пока была скрыта.
+        if (view == "servers")
+        {
+            LayoutCards();
+        }
+
         foreach (var (button, name) in _nav)
         {
             var active = name == view;
-            button.BackColor = active ? Blend(_accent, Bg, 0.78f) : Color.Transparent;
+            button.Selected = active;
             button.ForeColor = active ? Txt : Txt2;
         }
 
         foreach (var (button, name) in _tabButtons)
         {
             var active = name == view;
-            button.BackColor = active ? Blend(_accent, Bg, 0.7f) : Color.Transparent;
+            button.Selected = active;
             button.ForeColor = active ? Txt : Txt3;
         }
     }
@@ -654,6 +899,8 @@ public sealed class MainForm : Form
             _cards.Controls.Add(BuildServerCard(server));
         }
 
+        LayoutCards();
+
         if (config.Servers.Count == 0)
         {
             var empty = new Label
@@ -674,8 +921,9 @@ public sealed class MainForm : Form
 
     private Control BuildServerCard(ServerEntry server)
     {
-        const int cardWidth = 356;
-        const int cardHeight = 300;
+        const int cardWidth = 372;
+        const int cardHeight = 330;
+        const int coverHeight = 232;
 
         var card = new Panel
         {
@@ -686,25 +934,25 @@ public sealed class MainForm : Form
             Tag = server
         };
 
-        // Обложка: градиент от цвета сервера + название карты.
+        // Обложка: фото сервера (если задано) или градиент от цвета. Название
+        // сервера рисуется прямо поверх неё — как на карточках Steam.
         var cover = new Panel { BackColor = Card, Cursor = Cursors.Hand };
-        cover.SetBounds(0, 0, cardWidth, 150);
-        cover.Paint += (_, e) => PaintCover(e.Graphics, cover.ClientRectangle, server);
+        cover.SetBounds(0, 0, cardWidth, coverHeight);
         cover.Click += (_, _) => SelectServer(server);
-        card.Controls.Add(cover);
 
-        var name = new Label
+        // Картинка обложки подгружается асинхронно; когда готова — перерисовываем.
+        if (!string.IsNullOrWhiteSpace(server.Cover))
         {
-            Text = server.Name,
-            AutoSize = false,
-            AutoEllipsis = true,
-            ForeColor = Txt,
-            BackColor = Card,
-            Font = new Font("Segoe UI", 13f, FontStyle.Bold)
-        };
-        name.SetBounds(16, 160, cardWidth - 32, 26);
-        name.Click += (_, _) => SelectServer(server);
-        card.Controls.Add(name);
+            var cache = "cover-" + server.Id + ".img";
+            TryLoadImage(server.Cover, cache, image =>
+            {
+                cover.Tag = image;
+                cover.Invalidate();
+            });
+        }
+
+        cover.Paint += (_, e) => PaintCover(e.Graphics, cover.ClientRectangle, server, cover.Tag as Image);
+        card.Controls.Add(cover);
 
         var description = new Label
         {
@@ -714,7 +962,7 @@ public sealed class MainForm : Form
             ForeColor = Txt2,
             BackColor = Card
         };
-        description.SetBounds(16, 188, cardWidth - 32, 20);
+        description.SetBounds(16, coverHeight + 12, cardWidth - 32, 20);
         card.Controls.Add(description);
 
         var stats = new Label
@@ -726,20 +974,20 @@ public sealed class MainForm : Form
             BackColor = Card,
             Font = new Font("Segoe UI", 8.5f)
         };
-        stats.SetBounds(16, 210, cardWidth - 32, 20);
+        stats.SetBounds(16, coverHeight + 34, cardWidth - 32, 20);
         card.Controls.Add(stats);
 
-        var play = new Button
+        var play = new FlatButton
         {
             Text = "ИГРАТЬ",
-            FlatStyle = FlatStyle.Flat,
             Font = new Font("Segoe UI", 11f, FontStyle.Bold),
             ForeColor = Color.FromArgb(12, 12, 12),
             BackColor = _accent,
-            Cursor = Cursors.Hand,
+            Radius = 8,
+            HoverBack = Blend(_accent, Color.White, 0.16f),
+            DownBack = Blend(_accent, Color.Black, 0.18f),
             Tag = server
         };
-        play.FlatAppearance.BorderSize = 0;
         play.SetBounds(16, cardHeight - 56, cardWidth - 32, 42);
         play.Click += async (_, _) =>
         {
@@ -759,32 +1007,75 @@ public sealed class MainForm : Form
         return card;
     }
 
-    /// <summary>Обложка карточки: градиент от цвета сервера и название карты.</summary>
-    private void PaintCover(Graphics graphics, Rectangle rect, ServerEntry server)
+    /// <summary>
+    /// Оформление обложки карточки: фото (если есть) «в обрез», затемняющий
+    /// градиент, название сервера и метка карты. Без фото — градиент от цвета.
+    /// </summary>
+    private void PaintCover(Graphics graphics, Rectangle rect, ServerEntry server, Image? image)
     {
         var color = ParseColor(server.Color, _accent);
-
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
 
-        using (var brush = new LinearGradientBrush(
-            rect, Blend(color, Bg, 0.55f), Card, LinearGradientMode.Vertical))
+        if (image is not null)
         {
+            // Фото «в обрез»: заполняем всю обложку без искажений.
+            graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            var scale = Math.Max((float)rect.Width / image.Width, (float)rect.Height / image.Height);
+            var w = (int)(image.Width * scale);
+            var h = (int)(image.Height * scale);
+            graphics.DrawImage(image, new Rectangle(
+                rect.X + (rect.Width - w) / 2, rect.Y + (rect.Height - h) / 2, w, h));
+        }
+        else
+        {
+            using var brush = new LinearGradientBrush(
+                rect, Blend(color, Bg, 0.5f), Blend(color, Bg, 0.85f), LinearGradientMode.ForwardDiagonal);
             graphics.FillRectangle(brush, rect);
         }
 
-        // Название карты крупным полупрозрачным текстом.
-        var label = MapLabel(server.Map).ToUpperInvariant();
-        using (var font = new Font("Segoe UI", 20f, FontStyle.Bold))
+        // Нижняя тёмная полоса: название поверх картинки читается.
+        using (var shade = new LinearGradientBrush(
+            new Rectangle(0, rect.Height - 96, rect.Width, 96),
+            Color.FromArgb(0, Bg), Color.FromArgb(236, Bg), LinearGradientMode.Vertical))
         {
-            var size = graphics.MeasureString(label, font);
-            using var textBrush = new SolidBrush(Color.FromArgb(46, 255, 255, 255));
-            graphics.DrawString(label, font, textBrush, rect.Width - size.Width - 14, rect.Height - size.Height - 6);
+            graphics.FillRectangle(shade, 0, rect.Height - 96, rect.Width, 96);
         }
 
-        // Точка состояния.
+        // Верхняя лёгкая тень на случай светлой обложки.
+        using (var top = new LinearGradientBrush(
+            new Rectangle(0, 0, rect.Width, 56),
+            Color.FromArgb(140, Bg), Color.FromArgb(0, Bg), LinearGradientMode.Vertical))
+        {
+            graphics.FillRectangle(top, 0, 0, rect.Width, 56);
+        }
+
+        // Название сервера поверх обложки.
+        using (var font = new Font("Segoe UI", 15f, FontStyle.Bold))
+        using (var textBrush = new SolidBrush(Txt))
+        {
+            graphics.DrawString(server.Name, font, textBrush,
+                new RectangleF(16, rect.Height - 46, rect.Width - 32, 36));
+        }
+
+        // Метка состояния слева сверху.
         using (var dot = new SolidBrush(color))
         {
             graphics.FillEllipse(dot, 16, 16, 12, 12);
+        }
+
+        // Название карты — плашкой справа сверху.
+        if (!string.IsNullOrWhiteSpace(server.Map))
+        {
+            using var mapFont = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+            var label = MapLabel(server.Map).ToUpperInvariant();
+            var size = graphics.MeasureString(label, mapFont);
+            var chipRect = new RectangleF(rect.Width - size.Width - 22, 14, size.Width + 12, size.Height + 4);
+            using (var chip = new SolidBrush(Color.FromArgb(160, Bg)))
+            {
+                graphics.FillRectangle(chip, chipRect);
+            }
+            using var mapBrush = new SolidBrush(Txt2);
+            graphics.DrawString(label, mapFont, mapBrush, chipRect.X + 6, chipRect.Y + 2);
         }
     }
 
@@ -834,10 +1125,19 @@ public sealed class MainForm : Form
 
         foreach (var state in states)
         {
-            var item = new ListViewItem(state.Mod.Name.Length > 0 ? state.Mod.Name : state.Mod.Id);
-            item.SubItems.Add(state.Mod.Id);
-            item.SubItems.Add(state.Installed ? "✓ установлен" : "нет — подписаться");
-            item.ForeColor = state.Installed ? Color.FromArgb(127, 227, 154) : Color.FromArgb(233, 196, 106);
+            var item = new ListViewItem(state.Mod.Name.Length > 0 ? state.Mod.Name : state.Mod.Id)
+            {
+                ForeColor = Txt,
+                UseItemStyleForSubItems = false
+            };
+
+            item.SubItems.Add(new ListViewItem.ListViewSubItem(item, state.Mod.Id) { ForeColor = Txt2 });
+            item.SubItems.Add(new ListViewItem.ListViewSubItem(item,
+                state.Installed ? "✓ установлен" : "нет — подписаться")
+            {
+                ForeColor = state.Installed ? Color.FromArgb(127, 227, 154) : Color.FromArgb(233, 196, 106)
+            });
+
             _mods.Items.Add(item);
         }
 
@@ -1104,12 +1404,11 @@ public sealed class MainForm : Form
             e.Graphics.DrawImage(image, new Rectangle(
                 rect.X + (rect.Width - w) / 2, rect.Y + (rect.Height - h) / 2, w, h));
 
-            // Затемнение: фон хорошо виден сверху, ниже — плотнее, чтобы
-            // карточки и текст читались поверх картинки.
+            // Затемнение: фон виден, но не отвлекает от карточек и текста.
             using var shade = new LinearGradientBrush(
                 rect,
-                Color.FromArgb(120, Bg),
-                Color.FromArgb(214, Bg),
+                Color.FromArgb(158, Bg),
+                Color.FromArgb(238, Bg),
                 LinearGradientMode.Vertical);
             e.Graphics.FillRectangle(shade, rect);
         }
