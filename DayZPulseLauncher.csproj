@@ -11,9 +11,9 @@
     <AssemblyName>DayZPulseLauncher</AssemblyName>
     <Product>DayZ Pulse Launcher</Product>
     <Company>DayZ Pulse</Company>
-    <Description>Клиентский лаунчер DayZ Pulse: моды, запуск игры и проверки</Description>
-    <Version>1.1.0</Version>
-    <FileVersion>1.1.0.0</FileVersion>
+    <Description>Клиентский лаунчер DayZ Pulse: список серверов, моды, запуск игры</Description>
+    <Version>1.2.0</Version>
+    <FileVersion>1.2.0.0</FileVersion>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <InvariantGlobalization>false</InvariantGlobalization>
