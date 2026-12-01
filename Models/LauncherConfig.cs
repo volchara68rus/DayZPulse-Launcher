@@ -20,6 +20,12 @@ public sealed class LauncherConfig
     public LinksInfo Links { get; set; } = new();
     public UiInfo Ui { get; set; } = new();
     public CheckInfo Check { get; set; } = new();
+
+    /// <summary>Магазин сервера (товары/услуги). Пусто — раздел показывается заглушкой.</summary>
+    public ShopInfo Shop { get; set; } = new();
+
+    /// <summary>Контакты поддержки. Пусто — берутся из Links.</summary>
+    public SupportInfo Support { get; set; } = new();
 }
 
 /// <summary>Один сервер в списке лаунчера.</summary>
@@ -61,6 +67,33 @@ public sealed class LinksInfo
 {
     public string Website { get; set; } = "";
     public string Community { get; set; } = "";
+}
+
+/// <summary>Раздел «Магазин»: набор товаров/услуг проекта.</summary>
+public sealed class ShopInfo
+{
+    public string Title { get; set; } = "Магазин сервера";
+    public string Note { get; set; } = "";
+    public List<ShopItem> Items { get; set; } = [];
+}
+
+public sealed class ShopItem
+{
+    public string Name { get; set; } = "";
+    public string Description { get; set; } = "";
+    public string Price { get; set; } = "";
+    public string Image { get; set; } = "";
+    public string Url { get; set; } = "";
+}
+
+/// <summary>Контакты поддержки проекта.</summary>
+public sealed class SupportInfo
+{
+    public string Title { get; set; } = "Поддержка";
+    public string Text { get; set; } = "";
+    public string Discord { get; set; } = "";
+    public string Website { get; set; } = "";
+    public string Donate { get; set; } = "";
 }
 
 public sealed class UiInfo
