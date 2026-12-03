@@ -26,6 +26,12 @@ public sealed class LauncherConfig
 
     /// <summary>Контакты поддержки. Пусто — берутся из Links.</summary>
     public SupportInfo Support { get; set; } = new();
+
+    /// <summary>
+    /// Раскладка интерфейса (экраны и блоки). Пусто — лаунчер рисует
+    /// встроенную раскладку по умолчанию (см. LayoutDefaults).
+    /// </summary>
+    public LayoutInfo? Layout { get; set; }
 }
 
 /// <summary>Один сервер в списке лаунчера.</summary>

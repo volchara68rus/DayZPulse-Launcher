@@ -9,11 +9,11 @@ using DayZPulseLauncher.Services;
 namespace DayZPulseLauncher;
 
 /// <summary>
-/// Главное окно лаунчера в современном тёмном оформлении: боковое меню с
-/// профилем (Серверы, Обновление, Магазин, Настройки, Поддержка), верхняя
-/// панель со сведениями, браузер серверов списком, экран обновления файлов и
-/// магазин. Панель DayZ Pulse — редактор launcher.json, который это окно читает
-/// (в том числе вшитый в exe).
+/// Главное окно лаунчера. Рисуется по раскладке (<see cref="LayoutInfo"/>):
+/// экраны дают пункты меню, а блоки на них — содержимое. Раскладку собирает
+/// графический конструктор в панели; если её нет, берётся встроенная
+/// (<see cref="LayoutDefaults"/>). Поведение блоков «зашито»: список серверов
+/// сам знает про моды и запуск, магазин сам рисует карточки и т.д.
 /// </summary>
 public sealed class MainForm : Form
 {
@@ -32,81 +32,75 @@ public sealed class MainForm : Form
 
     private Color _accent = Color.FromArgb(224, 53, 43);
 
-    // -------------------------------------------------------------- элементы
+    // -------------------------------------------------------------- каркас
 
     private BackdropPanel _root = null!;
     private readonly Panel _sidebar = new();
-    private readonly Panel _topbar = new();
-    private readonly Panel _body = new();
-    private readonly Panel _content = new();
-
-    private readonly Panel _serversView = new();
-    private readonly Panel _updateView = new();
-    private readonly Panel _shopView = new();
-    private readonly Panel _settingsView = new();
-    private readonly Panel _supportView = new();
+    private readonly Panel _screens = new();
+    private readonly Panel _titleStrip = new();
+    private readonly Dictionary<string, Panel> _screenPanels = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly PictureBox _logo = new();
     private readonly Label _projectTitle = new();
     private readonly Label _projectSub = new();
     private readonly Label _profileName = new();
     private readonly Label _profileSub = new();
+    private readonly List<(FlatButton Button, string View)> _nav = [];
 
-    // Верхняя панель.
+    // Блок «шапка» на экране.
     private readonly Label _statVersion = new();
     private readonly Label _statServer = new();
     private readonly Label _statMap = new();
 
-    // Серверы.
-    private readonly TextBox _search = new();
-    private readonly FlowLayoutPanel _chips = new();
-    private readonly FlowLayoutPanel _rows = new();
+    // Блок «список серверов».
+    private TextBox _search = null!;
+    private FlowLayoutPanel _chips = null!;
+    private FlowLayoutPanel _rows = null!;
     private ScrollHost _rowsHost = null!;
-    private readonly Label _serversCount = new();
+    private Label _serversCount = null!;
 
-    // Обновление.
-    private readonly Label _updateCaption = new();
-    private readonly Label _updateHint = new();
-    private readonly AccentProgress _updateBar = new();
-    private readonly FlatButton _updateButton = new();
-    private readonly FlowLayoutPanel _fileRows = new();
+    // Блок «обновление/проверки».
+    private Label _updateCaption = null!;
+    private Label _updateHint = null!;
+    private AccentProgress _updateBar = null!;
+    private FlatButton _updateButton = null!;
+    private FlowLayoutPanel _fileRows = null!;
     private ScrollHost _filesHost = null!;
 
-    // Магазин.
-    private readonly FlowLayoutPanel _shopRows = new();
+    // Блок «магазин».
+    private FlowLayoutPanel _shopRows = null!;
     private ScrollHost _shopHost = null!;
-    private readonly Label _shopNote = new();
 
-    // Настройки.
-    private readonly TextBox _playerName = new();
-    private readonly CheckBox _accept = new();
-    private readonly TextBox _configUrl = new();
-    private readonly FlatButton _loadConfig = new();
-    private readonly Label _gamePath = new();
+    // Блок «настройки».
+    private TextBox _playerName = null!;
+    private CheckBox _accept = null!;
+    private TextBox _configUrl = null!;
+    private FlatButton _loadConfig = null!;
+    private Label _gamePath = null!;
 
-    // Поддержка.
-    private readonly Label _supportText = new();
-    private readonly Label _newsText = new();
-
-    private readonly List<(FlatButton Button, string View)> _nav = [];
+    // Блок «поддержка/новости».
+    private Label _supportText = null!;
+    private Label _newsText = null!;
 
     // -------------------------------------------------------------- состояние
 
     private LauncherConfig? _config;
+    private LayoutInfo _layout = LayoutDefaults.Create();
     private ServerEntry? _selected;
     private LocalSettings _settings = new();
     private string _workshopRoot = "";
     private string _gameExe = "";
     private Image? _background;
-    private string _currentView = "servers";
+    private string _currentView = "";
     private string _chip = "";
+
+    private readonly Dictionary<string, Image> _covers = new();
+    private readonly Dictionary<string, Image> _shopImages = new();
 
     public MainForm()
     {
         Text = "DayZ Pulse Launcher";
 
-        // Своя рамка: системный заголовок убираем — он и выдаёт «обычный
-        // WinForms». Кнопки, перетаскивание и изменение размера делаем сами.
         FormBorderStyle = FormBorderStyle.None;
         Padding = new Padding(1);
 
@@ -120,7 +114,7 @@ public sealed class MainForm : Form
         DoubleBuffered = true;
         KeyPreview = true;
 
-        BuildLayout();
+        BuildShell();
         Shown += async (_, _) => await InitializeAsync();
     }
 
@@ -146,13 +140,12 @@ public sealed class MainForm : Form
                 DwmSetWindowAttribute(Handle, 19, ref dark, sizeof(int));
             }
 
-            // DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2 (Windows 11).
             var round = 2;
             DwmSetWindowAttribute(Handle, 33, ref round, sizeof(int));
         }
         catch
         {
-            // Оформление не критично: останется прямоугольное окно с тенью.
+            // Оформление не критично.
         }
     }
 
@@ -178,7 +171,6 @@ public sealed class MainForm : Form
     private const int HTBOTTOMLEFT = 16;
     private const int HTBOTTOMRIGHT = 17;
 
-    /// <summary>Изменение размера безрамочного окна за края и углы.</summary>
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == WM_NCHITTEST)
@@ -222,46 +214,42 @@ public sealed class MainForm : Form
         base.WndProc(ref m);
     }
 
-    /// <summary>Тянет окно: вызывается по нажатию на свою полосу заголовка.</summary>
     private void DragWindow()
     {
         ReleaseCapture();
         SendMessage(Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
     }
 
-    // ================================================================== вёрстка
+    // ================================================================== каркас
 
-    private void BuildLayout()
+    private void BuildShell()
     {
         _root = new BackdropPanel(() => _background) { Dock = DockStyle.Fill, Padding = new Padding(1) };
         Controls.Add(_root);
 
-        _rowsHost = new ScrollHost();
-        _filesHost = new ScrollHost();
-        _shopHost = new ScrollHost();
+        _screens.Dock = DockStyle.Fill;
+        _screens.BackColor = Bg;
 
-        // Порядок добавления задаёт докинг: сначала содержимое (Fill), затем
-        // верхняя панель (Top, справа от меню) и уже потом меню (Left, на всю
-        // высоту окна) — так меню идёт от самого верха.
-        BuildBody();
-        BuildTopbar();
         BuildSidebar();
 
-        _root.Controls.Add(_body);
-        _root.Controls.Add(_topbar);
+        _root.Controls.Add(_screens);
         _root.Controls.Add(_sidebar);
 
         BuildTitleStrip();
+
+        RenderLayout(_layout);
     }
 
     /// <summary>
-    /// Тонкая полоса сверху: кнопки окна (свернуть/закрыть) и область
-    /// перетаскивания. Системный заголовок заменяем полностью.
+    /// Полоса с кнопками окна (свернуть/закрыть) и областью перетаскивания —
+    /// заменяет системный заголовок. Плавающая, поверх содержимого справа.
     /// </summary>
     private void BuildTitleStrip()
     {
-        var strip = new Panel { Dock = DockStyle.Top, Height = 0, BackColor = Color.Transparent };
-        _root.Controls.Add(strip);
+        _titleStrip.Dock = DockStyle.Top;
+        _titleStrip.Height = 40;
+        _titleStrip.BackColor = Color.Transparent;
+        _titleStrip.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) DragWindow(); };
 
         var close = WindowButton("✕");
         close.Click += (_, _) => Close();
@@ -269,31 +257,40 @@ public sealed class MainForm : Form
         var min = WindowButton("—");
         min.Click += (_, _) => WindowState = FormWindowState.Minimized;
 
-        // Кнопки окна размещаем поверх верхней панели справа.
-        close.Parent = _topbar;
-        min.Parent = _topbar;
         close.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         min.Anchor = AnchorStyles.Top | AnchorStyles.Right;
 
         void Place()
         {
-            close.SetBounds(_topbar.ClientSize.Width - 46, 0, 46, _topbar.Height);
-            min.SetBounds(_topbar.ClientSize.Width - 92, 0, 46, _topbar.Height);
+            close.SetBounds(_titleStrip.ClientSize.Width - 46, 0, 46, 40);
+            min.SetBounds(_titleStrip.ClientSize.Width - 92, 0, 46, 40);
         }
 
-        _topbar.Resize += (_, _) => Place();
+        _titleStrip.Resize += (_, _) => Place();
+        _titleStrip.Controls.Add(close);
+        _titleStrip.Controls.Add(min);
         Place();
-        close.BringToFront();
-        min.BringToFront();
+
+        _root.Controls.Add(_titleStrip);
     }
+
+    private static FlatButton WindowButton(string glyph) => new()
+    {
+        Text = glyph,
+        ForeColor = Txt2,
+        Font = new Font("Segoe UI", 10f),
+        Radius = 0,
+        HoverBack = Color.FromArgb(70, 255, 255, 255),
+        DownBack = Color.FromArgb(120, 255, 255, 255)
+    };
 
     private void BuildSidebar()
     {
         _sidebar.Dock = DockStyle.Left;
-        _sidebar.Width = 244;
+        _sidebar.Width = 232;
         _sidebar.BackColor = Side;
 
-        // Низ меню: карточка профиля (ник игрока).
+        // Профиль игрока внизу.
         var profile = new Panel { Dock = DockStyle.Bottom, Height = 68, BackColor = Side };
         profile.Paint += (_, e) =>
         {
@@ -301,10 +298,9 @@ public sealed class MainForm : Form
             using var pen = new Pen(Line);
             g.DrawLine(pen, 16, 0, profile.Width - 16, 0);
 
-            using var brush = new SolidBrush(_accent);
             g.SmoothingMode = SmoothingMode.AntiAlias;
+            using var brush = new SolidBrush(_accent);
             g.FillEllipse(brush, 16, 18, 32, 32);
-
             TextRenderer.DrawText(g, "☺", new Font("Segoe UI", 12f), new Rectangle(16, 18, 32, 32),
                 Color.FromArgb(12, 12, 12), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         };
@@ -312,19 +308,19 @@ public sealed class MainForm : Form
         _profileName.AutoSize = false;
         _profileName.ForeColor = Txt;
         _profileName.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
-        _profileName.SetBounds(58, 16, 176, 20);
+        _profileName.SetBounds(58, 16, 166, 20);
         _profileName.Text = "Игрок";
 
         _profileSub.AutoSize = false;
         _profileSub.ForeColor = Txt3;
         _profileSub.Font = new Font("Segoe UI", 8f);
-        _profileSub.SetBounds(58, 36, 176, 18);
+        _profileSub.SetBounds(58, 36, 166, 18);
         _profileSub.Text = "не подключён";
 
         profile.Controls.Add(_profileName);
         profile.Controls.Add(_profileSub);
 
-        // Шапка: логотип и название проекта.
+        // Шапка проекта.
         var head = new Panel { Dock = DockStyle.Top, Height = 84, BackColor = Side };
         head.Paint += (_, e) =>
         {
@@ -355,47 +351,100 @@ public sealed class MainForm : Form
         head.Controls.Add(_projectTitle);
         head.Controls.Add(_projectSub);
 
-        // Пункты меню.
+        // Пункты меню заполняются из раскладки (см. RenderLayout).
         var nav = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill,
             BackColor = Side,
             FlowDirection = FlowDirection.TopDown,
             WrapContents = false,
-            Padding = new Padding(12, 12, 12, 0)
+            Padding = new Padding(12, 12, 12, 0),
+            Name = "nav"
         };
-
-        var items = new (string View, string Text, string Icon)[]
-        {
-            ("servers", "Серверы", "🖧"),
-            ("update", "Обновление", "⭳"),
-            ("shop", "Магазин", "🛒"),
-            ("settings", "Настройки", "⚙"),
-            ("support", "Поддержка", "☎")
-        };
-
-        foreach (var (view, text, icon) in items)
-        {
-            var item = CreateNavButton($"{icon}   {text}", view);
-            item.Size = new Size(220, 42);
-            item.Margin = new Padding(0, 0, 0, 4);
-            nav.Controls.Add(item);
-            _nav.Add((item, view));
-        }
 
         _sidebar.Controls.Add(nav);
         _sidebar.Controls.Add(profile);
         _sidebar.Controls.Add(head);
     }
 
-    private void BuildTopbar()
-    {
-        _topbar.Dock = DockStyle.Top;
-        _topbar.Height = 62;
-        _topbar.BackColor = Side;
+    private FlowLayoutPanel NavPanel => (FlowLayoutPanel)_sidebar.Controls["nav"]!;
 
-        // Перетаскивание окна по пустым местам верхней панели.
-        _topbar.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) DragWindow(); };
+    // ================================================================== рендер раскладки
+
+    /// <summary>Строит экраны и блоки по раскладке.</summary>
+    private void RenderLayout(LayoutInfo layout)
+    {
+        _layout = layout;
+
+        foreach (var panel in _screenPanels.Values)
+        {
+            panel.Dispose();
+        }
+
+        _screenPanels.Clear();
+        _screens.Controls.Clear();
+
+        var nav = NavPanel;
+        nav.Controls.Clear();
+        _nav.Clear();
+
+        foreach (var screen in layout.Screens)
+        {
+            var panel = new Panel { Dock = DockStyle.Fill, BackColor = Bg, Visible = false };
+            foreach (var block in screen.Blocks)
+            {
+                var control = RenderBlock(block);
+                if (control is not null)
+                {
+                    control.SetBounds(block.X, block.Y, Math.Max(20, block.W), Math.Max(20, block.H));
+                    panel.Controls.Add(control);
+                }
+            }
+
+            _screens.Controls.Add(panel);
+            _screenPanels[screen.Id] = panel;
+
+            var icon = string.IsNullOrWhiteSpace(screen.Icon) ? "•" : screen.Icon;
+            var item = CreateNavButton($"{icon}   {screen.Title}", screen.Id);
+            item.Size = new Size(208, 42);
+            item.Margin = new Padding(0, 0, 0, 4);
+            nav.Controls.Add(item);
+            _nav.Add((item, screen.Id));
+        }
+
+        if (!string.IsNullOrEmpty(_currentView) && _screenPanels.ContainsKey(_currentView))
+        {
+            ShowView(_currentView);
+        }
+        else if (layout.Screens.Count > 0)
+        {
+            ShowView(layout.Screens[0].Id);
+        }
+    }
+
+    /// <summary>Создаёт контрол для блока по его типу. Неизвестный — пропускается.</summary>
+    private Control? RenderBlock(BlockInfo block) => block.Type switch
+    {
+        BlockTypes.Header => RenderHeaderBlock(block),
+        BlockTypes.ServerList => RenderServerListBlock(block),
+        BlockTypes.Checks => RenderChecksBlock(block),
+        BlockTypes.Shop => RenderShopBlock(block),
+        BlockTypes.Settings => RenderSettingsBlock(block),
+        BlockTypes.Support => RenderSupportBlock(block),
+        BlockTypes.News => RenderNewsBlock(block),
+        BlockTypes.Text => RenderTextBlock(block),
+        BlockTypes.Image => RenderImageBlock(block),
+        BlockTypes.Button => RenderButtonBlock(block),
+        BlockTypes.Spacer => new Panel { BackColor = Color.Transparent },
+        _ => null
+    };
+
+    // ---------- блок «шапка» ----------
+
+    private Control RenderHeaderBlock(BlockInfo block)
+    {
+        var panel = new Panel { BackColor = Side };
+        panel.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) DragWindow(); };
 
         var title = new Label
         {
@@ -403,9 +452,10 @@ public sealed class MainForm : Form
             AutoSize = true,
             ForeColor = Txt,
             BackColor = Color.Transparent,
-            Font = new Font("Segoe UI", 12f, FontStyle.Bold)
+            Font = new Font("Segoe UI", 12f, FontStyle.Bold),
+            Location = new Point(24, 10),
+            Name = "headerTitle"
         };
-        title.Location = new Point(24, 12);
         title.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) DragWindow(); };
 
         var subtitle = new Label
@@ -414,294 +464,293 @@ public sealed class MainForm : Form
             AutoSize = true,
             ForeColor = Txt3,
             BackColor = Color.Transparent,
-            Font = new Font("Segoe UI", 8f)
+            Font = new Font("Segoe UI", 8f),
+            Location = new Point(26, 34),
+            Name = "headerSub"
         };
-        subtitle.Location = new Point(26, 36);
         subtitle.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) DragWindow(); };
 
-        // Справа — плитки со сведениями (версия, сервер, карта).
+        // Плитки со сведениями справа (переопределяется в ApplyConfig).
         _statVersion.Text = "версия —";
         _statServer.Text = "сервер —";
         _statMap.Text = "карта —";
 
-        var stats = new Label { AutoSize = false, TextAlign = ContentAlignment.MiddleRight, Dock = DockStyle.Right, Width = 420 };
-        stats.Paint += (_, e) =>
-        {
-            var g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            var parts = new[] { _statVersion.Text, _statServer.Text, _statMap.Text };
-            var x = stats.Width - 12;
-            const int w = 120;
-            using var f = new Font("Segoe UI", 8f);
-            for (var i = parts.Length - 1; i >= 0; i--)
-            {
-                var bx = x - w;
-                using (var card = new SolidBrush(Card))
-                {
-                    g.FillRectangle(card, bx, 12, w - 8, stats.Height - 24);
-                }
-
-                TextRenderer.DrawText(g, parts[i], f, new Rectangle(bx, 12, w - 8, stats.Height - 24),
-                    Txt2, TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis);
-                x -= w;
-            }
-        };
+        var stats = new Panel { Dock = DockStyle.Right, Width = 400, BackColor = Color.Transparent, Name = "headerStats" };
+        stats.Paint += (_, e) => PaintStatTiles(e.Graphics, stats.ClientSize);
         stats.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) DragWindow(); };
 
-        _topbar.Controls.Add(stats);
-        _topbar.Controls.Add(title);
-        _topbar.Controls.Add(subtitle);
+        panel.Controls.Add(stats);
+        panel.Controls.Add(title);
+        panel.Controls.Add(subtitle);
+        return panel;
     }
 
-    private void BuildBody()
+    private void PaintStatTiles(Graphics g, Size size)
     {
-        _body.Dock = DockStyle.Fill;
-        _body.BackColor = Bg;
-        _body.Padding = new Padding(22, 16, 22, 16);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var parts = new[] { _statVersion.Text, _statServer.Text, _statMap.Text };
+        var x = size.Width - 12;
+        const int w = 122;
 
-        _content.Dock = DockStyle.Fill;
-        _content.BackColor = Bg;
+        using var f = new Font("Segoe UI", 8f);
 
-        _body.Controls.Add(_content);
-
-        BuildServersView();
-        BuildUpdateView();
-        BuildShopView();
-        BuildSettingsView();
-        BuildSupportView();
-
-        ShowView("servers");
-    }
-
-    /// <summary>Заголовок раздела и подпись под ним.</summary>
-    private static (Label Title, Label Sub) SectionHeader(Panel parent, string title, string sub)
-    {
-        var box = new Panel { Dock = DockStyle.Top, Height = 58, BackColor = Color.Transparent };
-
-        var t = new Label
+        for (var i = parts.Length - 1; i >= 0; i--)
         {
-            Text = title,
-            AutoSize = true,
+            var bx = x - w;
+            using (var card = new SolidBrush(Card))
+            {
+                g.FillRectangle(card, bx, 10, w - 8, size.Height - 20);
+            }
+
+            TextRenderer.DrawText(g, parts[i], f, new Rectangle(bx, 10, w - 8, size.Height - 20),
+                Txt2, TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis);
+            x -= w;
+        }
+    }
+
+    // ---------- блок «список серверов» ----------
+
+    private Control RenderServerListBlock(BlockInfo block)
+    {
+        var panel = new Panel { BackColor = Bg };
+
+        _search = new TextBox
+        {
+            BorderStyle = BorderStyle.FixedSingle,
+            BackColor = Card,
             ForeColor = Txt,
-            BackColor = Color.Transparent,
-            Font = new Font("Segoe UI", 15f, FontStyle.Bold),
-            Location = new Point(0, 0)
+            PlaceholderText = "Поиск по названию, карте или адресу…"
         };
-
-        var s = new Label
-        {
-            Text = sub,
-            AutoSize = true,
-            ForeColor = Txt3,
-            BackColor = Color.Transparent,
-            Font = new Font("Segoe UI", 8.5f),
-            Location = new Point(2, 32)
-        };
-
-        box.Controls.Add(t);
-        box.Controls.Add(s);
-        parent.Controls.Add(box);
-        return (t, s);
-    }
-
-    private void BuildServersView()
-    {
-        _serversView.Dock = DockStyle.Fill;
-        _serversView.BackColor = Bg;
-        _serversView.Padding = new Padding(0);
-
-        SectionHeader(_serversView, "СЕРВЕРЫ СООБЩЕСТВА", "выберите сервер и нажмите «Играть»");
-
-        // Панель управления: поиск + фильтры.
-        var controls = new Panel { Dock = DockStyle.Top, Height = 76, BackColor = Color.Transparent };
-
-        _search.BorderStyle = BorderStyle.FixedSingle;
-        _search.BackColor = Card;
-        _search.ForeColor = Txt;
-        _search.PlaceholderText = "Поиск по названию, карте или адресу…";
         _search.SetBounds(0, 0, 340, 30);
         _search.TextChanged += (_, _) => RenderServers();
 
-        _serversCount.AutoSize = false;
-        _serversCount.ForeColor = Txt3;
-        _serversCount.TextAlign = ContentAlignment.MiddleLeft;
-        _serversCount.SetBounds(352, 0, 300, 30);
-
-        _chips.BackColor = Color.Transparent;
-        _chips.FlowDirection = FlowDirection.LeftToRight;
-        _chips.WrapContents = false;
-        _chips.SetBounds(0, 40, 900, 32);
-
-        controls.Controls.Add(_search);
-        controls.Controls.Add(_serversCount);
-        controls.Controls.Add(_chips);
-        _serversView.Controls.Add(_rowsHost);
-        _serversView.Controls.Add(controls);
-        controls.BringToFront();
-
-        _rows.BackColor = Bg;
-        _rowsHost.Dock = DockStyle.Fill;
-        _rowsHost.Host(_rows);
-        _rowsHost.Resize += (_, _) => LayoutRows();
-
-        _content.Controls.Add(_serversView);
-    }
-
-    private void BuildUpdateView()
-    {
-        _updateView.Dock = DockStyle.Fill;
-        _updateView.BackColor = Bg;
-        _updateView.Padding = new Padding(0);
-
-        SectionHeader(_updateView, "ОБНОВЛЕНИЕ ФАЙЛОВ", "проверка и установка клиентских файлов сервера");
-
-        var panel = new Panel { Dock = DockStyle.Top, Height = 118, BackColor = Card, Padding = new Padding(16) };
-
-        _updateCaption.AutoSize = false;
-        _updateCaption.ForeColor = Txt;
-        _updateCaption.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
-        _updateCaption.SetBounds(16, 14, 620, 22);
-        _updateCaption.Text = "Сервер не выбран";
-
-        _updateHint.AutoSize = false;
-        _updateHint.ForeColor = Txt2;
-        _updateHint.Font = new Font("Segoe UI", 8.5f);
-        _updateHint.SetBounds(16, 38, 700, 20);
-        _updateHint.Text = "Выберите сервер в разделе «Серверы».";
-
-        _updateBar.SetBounds(16, 64, 620, 10);
-
-        _updateButton.Text = "Проверить файлы";
-        _updateButton.ForeColor = Txt;
-        _updateButton.BackColor = Card2;
-        _updateButton.BorderColor = Line;
-        _updateButton.Radius = 8;
-        _updateButton.HoverBack = Color.FromArgb(40, 255, 255, 255);
-        _updateButton.SetBounds(652, 52, 168, 34);
-        _updateButton.Click += (_, _) => CheckFiles();
-
-        panel.Controls.Add(_updateCaption);
-        panel.Controls.Add(_updateHint);
-        panel.Controls.Add(_updateBar);
-        panel.Controls.Add(_updateButton);
-
-        _filesHost.Dock = DockStyle.Fill;
-        _fileRows.BackColor = Bg;
-        _filesHost.Host(_fileRows);
-        _filesHost.Resize += (_, _) => LayoutFiles();
-
-        _updateView.Controls.Add(_filesHost);
-        _updateView.Controls.Add(panel);
-        panel.BringToFront();
-
-        _content.Controls.Add(_updateView);
-    }
-
-    private void BuildShopView()
-    {
-        _shopView.Dock = DockStyle.Fill;
-        _shopView.BackColor = Bg;
-
-        SectionHeader(_shopView, "МАГАЗИН СЕРВЕРА", "поддержите проект — привилегии и услуги");
-
-        _shopNote.Dock = DockStyle.Top;
-        _shopNote.Height = 28;
-        _shopNote.ForeColor = Txt3;
-        _shopNote.Padding = new Padding(2, 0, 0, 0);
-        _shopNote.Text = "";
-
-        _shopHost.Dock = DockStyle.Fill;
-        _shopRows.BackColor = Bg;
-        _shopHost.Host(_shopRows);
-        _shopHost.Resize += (_, _) => LayoutShop();
-
-        _shopView.Controls.Add(_shopHost);
-        _shopView.Controls.Add(_shopNote);
-        _shopNote.BringToFront();
-
-        _content.Controls.Add(_shopView);
-    }
-
-    private void BuildSettingsView()
-    {
-        _settingsView.Dock = DockStyle.Fill;
-        _settingsView.BackColor = Bg;
-        _settingsView.AutoScroll = true;
-
-        SectionHeader(_settingsView, "НАСТРОЙКИ", "ник, проверки и источник конфигурации");
-
-        var card = new Panel { Dock = DockStyle.Top, Height = 300, BackColor = Card, Padding = new Padding(18) };
-
-        var nameLabel = FieldLabel("Ник в игре", 18, 18);
-        _playerName.BorderStyle = BorderStyle.FixedSingle;
-        _playerName.BackColor = Card2;
-        _playerName.ForeColor = Txt;
-        _playerName.MaxLength = 32;
-        _playerName.SetBounds(18, 42, 320, 28);
-        _playerName.TextChanged += (_, _) => _profileName.Text = _playerName.Text.Length > 0 ? _playerName.Text : "Игрок";
-
-        _accept.Text = "Согласен на клиентские проверки (процессы, система)";
-        _accept.AutoSize = true;
-        _accept.ForeColor = Txt2;
-        _accept.BackColor = Color.Transparent;
-        _accept.SetBounds(18, 82, 460, 24);
-
-        var urlLabel = FieldLabel("Адрес launcher.json (сайт админа или путь к файлу)", 18, 122);
-        _configUrl.BorderStyle = BorderStyle.FixedSingle;
-        _configUrl.BackColor = Card2;
-        _configUrl.ForeColor = Txt;
-        _configUrl.PlaceholderText = "https://ваш-сайт/launcher.json";
-        _configUrl.SetBounds(18, 146, 560, 28);
-
-        _loadConfig.Text = "Загрузить";
-        _loadConfig.ForeColor = Txt;
-        _loadConfig.BackColor = Card2;
-        _loadConfig.BorderColor = Line;
-        _loadConfig.Radius = 8;
-        _loadConfig.HoverBack = Color.FromArgb(40, 255, 255, 255);
-        _loadConfig.SetBounds(586, 146, 130, 28);
-        _loadConfig.Click += async (_, _) => await LoadConfigAsync();
-
-        _gamePath.AutoSize = false;
-        _gamePath.ForeColor = Txt3;
-        _gamePath.BackColor = Color.Transparent;
-        _gamePath.SetBounds(18, 190, 700, 44);
-
-        card.Controls.Add(nameLabel);
-        card.Controls.Add(_playerName);
-        card.Controls.Add(_accept);
-        card.Controls.Add(urlLabel);
-        card.Controls.Add(_configUrl);
-        card.Controls.Add(_loadConfig);
-        card.Controls.Add(_gamePath);
-
-        _settingsView.Controls.Add(card);
-        _content.Controls.Add(_settingsView);
-    }
-
-    private void BuildSupportView()
-    {
-        _supportView.Dock = DockStyle.Fill;
-        _supportView.BackColor = Bg;
-
-        SectionHeader(_supportView, "ПОДДЕРЖКА", "связь с администрацией и новости проекта");
-
-        var card = new Panel { Dock = DockStyle.Top, Height = 200, BackColor = Card, Padding = new Padding(18) };
-
-        _supportText.AutoSize = false;
-        _supportText.ForeColor = Txt2;
-        _supportText.SetBounds(18, 16, 660, 120);
-        _supportText.Text = "Контакты появятся после загрузки конфигурации.";
-
-        var buttons = new FlowLayoutPanel
+        _serversCount = new Label
         {
-            Location = new Point(16, 146),
-            Size = new Size(680, 40),
+            AutoSize = false,
+            ForeColor = Txt3,
+            TextAlign = ContentAlignment.MiddleLeft
+        };
+        _serversCount.SetBounds(352, 0, 320, 30);
+
+        _chips = new FlowLayoutPanel
+        {
             BackColor = Color.Transparent,
             FlowDirection = FlowDirection.LeftToRight,
             WrapContents = false
         };
+        _chips.SetBounds(0, 40, 900, 32);
 
+        _rows = new FlowLayoutPanel { BackColor = Bg };
+        _rowsHost = new ScrollHost();
+        _rowsHost.Host(_rows);
+        _rowsHost.Resize += (_, _) => LayoutRows();
+        _rowsHost.SetBounds(0, 78, panel.Width, Math.Max(50, panel.Height - 78));
+
+        panel.Controls.Add(_search);
+        panel.Controls.Add(_serversCount);
+        panel.Controls.Add(_chips);
+        panel.Controls.Add(_rowsHost);
+
+        panel.Resize += (_, _) =>
+        {
+            _chips.Width = Math.Max(100, panel.Width);
+            _rowsHost.SetBounds(0, 78, panel.Width, Math.Max(50, panel.Height - 78));
+            LayoutRows();
+        };
+
+        return panel;
+    }
+
+    // ---------- блок «проверки/обновление файлов» ----------
+
+    private Control RenderChecksBlock(BlockInfo block)
+    {
+        var panel = new Panel { BackColor = Bg };
+
+        var card = new Panel { BackColor = Card, Padding = new Padding(16) };
+        card.SetBounds(0, 0, panel.Width, 118);
+        card.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+        _updateCaption = new Label
+        {
+            AutoSize = false,
+            ForeColor = Txt,
+            Font = new Font("Segoe UI", 10.5f, FontStyle.Bold),
+            Text = "Сервер не выбран"
+        };
+        _updateCaption.SetBounds(16, 14, 560, 22);
+
+        _updateHint = new Label
+        {
+            AutoSize = false,
+            ForeColor = Txt2,
+            Font = new Font("Segoe UI", 8.5f),
+            Text = "Выберите сервер в разделе «Серверы»."
+        };
+        _updateHint.SetBounds(16, 38, 640, 20);
+
+        _updateBar = new AccentProgress { Accent = _accent };
+        _updateBar.SetBounds(16, 66, 560, 10);
+
+        _updateButton = new FlatButton
+        {
+            Text = "Проверить файлы",
+            ForeColor = Txt,
+            BackColor = Card2,
+            BorderColor = Line,
+            Radius = 8,
+            HoverBack = Color.FromArgb(40, 255, 255, 255)
+        };
+        _updateButton.SetBounds(0, 52, 168, 34);
+        _updateButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        _updateButton.Click += (_, _) => CheckFiles();
+
+        card.Controls.Add(_updateCaption);
+        card.Controls.Add(_updateHint);
+        card.Controls.Add(_updateBar);
+        card.Controls.Add(_updateButton);
+
+        _fileRows = new FlowLayoutPanel { BackColor = Bg };
+        _filesHost = new ScrollHost();
+        _filesHost.Host(_fileRows);
+        _filesHost.Resize += (_, _) => LayoutFiles();
+
+        panel.Controls.Add(_filesHost);
+        panel.Controls.Add(card);
+
+        panel.Resize += (_, _) =>
+        {
+            card.Width = panel.Width;
+            _updateButton.Left = Math.Max(16, panel.Width - 184);
+            _filesHost.SetBounds(0, 132, panel.Width, Math.Max(50, panel.Height - 132));
+            LayoutFiles();
+        };
+
+        return panel;
+    }
+
+    // ---------- блок «магазин» ----------
+
+    private Control RenderShopBlock(BlockInfo block)
+    {
+        var panel = new Panel { BackColor = Bg };
+
+        _shopRows = new FlowLayoutPanel { BackColor = Bg };
+        _shopHost = new ScrollHost();
+        _shopHost.Host(_shopRows);
+        _shopHost.Resize += (_, _) => LayoutShop();
+
+        panel.Controls.Add(_shopHost);
+        panel.Resize += (_, _) =>
+        {
+            _shopHost.SetBounds(0, 0, panel.Width, Math.Max(50, panel.Height));
+            LayoutShop();
+        };
+
+        return panel;
+    }
+
+    // ---------- блок «настройки» ----------
+
+    private Control RenderSettingsBlock(BlockInfo block)
+    {
+        var panel = new Panel { BackColor = Bg, AutoScroll = true };
+
+        var card = new Panel { BackColor = Card, Padding = new Padding(18) };
+        card.SetBounds(0, 0, panel.Width, 300);
+        card.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+        _playerName = new TextBox
+        {
+            BorderStyle = BorderStyle.FixedSingle,
+            BackColor = Card2,
+            ForeColor = Txt,
+            MaxLength = 32
+        };
+        _playerName.SetBounds(18, 42, 320, 28);
+        _playerName.TextChanged += (_, _) =>
+        {
+            _profileName.Text = _playerName.Text.Length > 0 ? _playerName.Text : "Игрок";
+        };
+
+        _accept = new CheckBox
+        {
+            Text = "Согласен на клиентские проверки (процессы, система)",
+            AutoSize = true,
+            ForeColor = Txt2,
+            BackColor = Color.Transparent
+        };
+        _accept.SetBounds(18, 82, 460, 24);
+
+        _configUrl = new TextBox
+        {
+            BorderStyle = BorderStyle.FixedSingle,
+            BackColor = Card2,
+            ForeColor = Txt,
+            PlaceholderText = "https://ваш-сайт/launcher.json"
+        };
+        _configUrl.SetBounds(18, 146, 560, 28);
+
+        _loadConfig = new FlatButton
+        {
+            Text = "Загрузить",
+            ForeColor = Txt,
+            BackColor = Card2,
+            BorderColor = Line,
+            Radius = 8,
+            HoverBack = Color.FromArgb(40, 255, 255, 255)
+        };
+        _loadConfig.SetBounds(586, 146, 130, 28);
+        _loadConfig.Click += async (_, _) => await LoadConfigAsync();
+
+        _gamePath = new Label
+        {
+            AutoSize = false,
+            ForeColor = Txt3,
+            BackColor = Color.Transparent
+        };
+        _gamePath.SetBounds(18, 190, 700, 44);
+
+        card.Controls.Add(FieldLabel("Ник в игре", 18, 18));
+        card.Controls.Add(_playerName);
+        card.Controls.Add(_accept);
+        card.Controls.Add(FieldLabel("Адрес launcher.json (сайт админа или путь к файлу)", 18, 122));
+        card.Controls.Add(_configUrl);
+        card.Controls.Add(_loadConfig);
+        card.Controls.Add(_gamePath);
+
+        panel.Controls.Add(card);
+        panel.Resize += (_, _) => card.Width = panel.Width;
+
+        return panel;
+    }
+
+    // ---------- блок «поддержка» ----------
+
+    private Control RenderSupportBlock(BlockInfo block)
+    {
+        var panel = new Panel { BackColor = Bg };
+
+        var card = new Panel { BackColor = Card, Padding = new Padding(18) };
+        card.SetBounds(0, 0, panel.Width, 200);
+        card.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+        _supportText = new Label
+        {
+            AutoSize = false,
+            ForeColor = Txt2,
+            Text = "Свяжитесь с администрацией проекта по ссылкам ниже."
+        };
+        _supportText.SetBounds(18, 16, 660, 120);
+
+        var buttons = new FlowLayoutPanel
+        {
+            Location = new Point(16, 146),
+            Size = new Size(700, 40),
+            BackColor = Color.Transparent,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = false
+        };
         buttons.Controls.Add(LinkButton("Сообщество", () => OpenUrl(_config?.Support.Discord ?? _config?.Links.Community)));
         buttons.Controls.Add(LinkButton("Сайт", () => OpenUrl(_config?.Support.Website ?? _config?.Links.Website)));
         buttons.Controls.Add(LinkButton("Поддержать", () => OpenUrl(_config?.Support.Donate)));
@@ -709,7 +758,10 @@ public sealed class MainForm : Form
         card.Controls.Add(_supportText);
         card.Controls.Add(buttons);
 
-        var newsCard = new Panel { Dock = DockStyle.Fill, BackColor = Card, Padding = new Padding(18) };
+        var newsCard = new Panel { BackColor = Card, Padding = new Padding(18) };
+        newsCard.SetBounds(0, 214, panel.Width, Math.Max(120, panel.Height - 214));
+        newsCard.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+
         var newsHead = new Label
         {
             Text = "Новости",
@@ -720,74 +772,129 @@ public sealed class MainForm : Form
             Location = new Point(18, 14)
         };
 
-        _newsText.AutoSize = false;
+        _newsText = new Label
+        {
+            AutoSize = false,
+            ForeColor = Txt2,
+            Padding = new Padding(0, 40, 0, 0)
+        };
         _newsText.Dock = DockStyle.Fill;
-        _newsText.ForeColor = Txt2;
-        _newsText.Padding = new Padding(18, 44, 18, 18);
 
         newsCard.Controls.Add(_newsText);
         newsCard.Controls.Add(newsHead);
 
-        _supportView.Controls.Add(newsCard);
-        _supportView.Controls.Add(card);
-        card.BringToFront();
+        panel.Controls.Add(newsCard);
+        panel.Controls.Add(card);
 
-        _content.Controls.Add(_supportView);
-    }
-
-    private FlatButton LinkButton(string text, Action onClick)
-    {
-        var b = new FlatButton
+        panel.Resize += (_, _) =>
         {
-            Text = text,
-            ForeColor = Txt,
-            BackColor = Card2,
-            BorderColor = Line,
-            Radius = 8,
-            HoverBack = Color.FromArgb(40, 255, 255, 255),
-            Size = new Size(150, 34),
-            Margin = new Padding(0, 0, 10, 0)
+            card.Width = panel.Width;
+            newsCard.SetBounds(0, 214, panel.Width, Math.Max(120, panel.Height - 214));
         };
-        b.Click += (_, _) => onClick();
-        return b;
+
+        return panel;
     }
 
-    private static Label FieldLabel(string text, int x, int y) => new()
-    {
-        Text = text,
-        AutoSize = true,
-        ForeColor = Txt3,
-        BackColor = Color.Transparent,
-        Location = new Point(x, y)
-    };
+    // ---------- блок «новости» ----------
 
-    private FlatButton CreateNavButton(string text, string view)
+    private Control RenderNewsBlock(BlockInfo block)
+    {
+        var panel = new Panel { BackColor = Card, Padding = new Padding(16) };
+
+        var head = new Label
+        {
+            Text = block.Props.GetValueOrDefault("title", "Новости"),
+            AutoSize = true,
+            ForeColor = Txt,
+            BackColor = Color.Transparent,
+            Font = new Font("Segoe UI", 11f, FontStyle.Bold),
+            Location = new Point(16, 12)
+        };
+
+        var body = new Label
+        {
+            AutoSize = false,
+            ForeColor = Txt2,
+            Dock = DockStyle.Fill,
+            Padding = new Padding(0, 38, 0, 0),
+            Name = "newsBody"
+        };
+
+        panel.Controls.Add(body);
+        panel.Controls.Add(head);
+        return panel;
+    }
+
+    // ---------- простые блоки ----------
+
+    private static Control RenderTextBlock(BlockInfo block)
+    {
+        var label = new Label
+        {
+            Text = block.Props.GetValueOrDefault("text", ""),
+            ForeColor = Txt,
+            BackColor = Color.Transparent,
+            Dock = DockStyle.Fill,
+            Font = new Font("Segoe UI", float.TryParse(block.Props.GetValueOrDefault("size", "9.5"), out var s) ? s : 9.5f)
+        };
+
+        var panel = new Panel { BackColor = Color.Transparent, Padding = new Padding(4) };
+        panel.Controls.Add(label);
+        return panel;
+    }
+
+    private Control RenderImageBlock(BlockInfo block)
+    {
+        var picture = new PictureBox
+        {
+            SizeMode = PictureBoxSizeMode.Zoom,
+            BackColor = Card,
+            Dock = DockStyle.Fill
+        };
+
+        var url = block.Props.GetValueOrDefault("url", "");
+        if (!string.IsNullOrWhiteSpace(url))
+        {
+            TryLoadImage(url, "block-" + Math.Abs(url.GetHashCode()) + ".img", image => picture.Image = image);
+        }
+
+        var panel = new Panel { BackColor = Color.Transparent };
+        panel.Controls.Add(picture);
+        return panel;
+    }
+
+    private Control RenderButtonBlock(BlockInfo block)
     {
         var button = new FlatButton
         {
-            Text = text,
-            TextAlign = ContentAlignment.MiddleLeft,
-            TextPadding = 16,
-            ForeColor = Txt2,
-            Font = new Font("Segoe UI", 10f),
-            Radius = 9,
-            HoverBack = Color.FromArgb(26, 255, 255, 255),
-            SelectedBack = Blend(_accent, Side, 0.74f)
+            Text = block.Props.GetValueOrDefault("text", "Кнопка"),
+            ForeColor = Color.FromArgb(12, 12, 12),
+            BackColor = _accent,
+            Radius = 8,
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Bold),
+            HoverBack = Blend(_accent, Color.White, 0.16f),
+            Dock = DockStyle.Fill
         };
 
-        button.Click += (_, _) => ShowView(view);
-        return button;
-    }
+        var action = block.Props.GetValueOrDefault("action", "url");
+        var value = block.Props.GetValueOrDefault("value", "");
 
-    private static FlatButton WindowButton(string glyph) => new()
-    {
-        Text = glyph,
-        ForeColor = Txt2,
-        Font = new Font("Segoe UI", 10f),
-        Radius = 0,
-        HoverBack = Color.FromArgb(70, 255, 255, 255),
-        DownBack = Color.FromArgb(120, 255, 255, 255)
-    };
+        button.Click += async (_, _) =>
+        {
+            if (action == "play")
+            {
+                await PlayAsync();
+            }
+            else
+            {
+                OpenUrl(value);
+            }
+        };
+
+        var panel = new Panel { BackColor = Color.Transparent, Padding = new Padding(2) };
+        panel.Controls.Add(button);
+        return panel;
+    }
 
     // ================================================================== навигация
 
@@ -795,30 +902,24 @@ public sealed class MainForm : Form
     {
         _currentView = view;
 
-        _serversView.Visible = view == "servers";
-        _updateView.Visible = view == "update";
-        _shopView.Visible = view == "shop";
-        _settingsView.Visible = view == "settings";
-        _supportView.Visible = view == "support";
-
-        if (view == "servers")
+        foreach (var (id, panel) in _screenPanels)
         {
-            LayoutRows();
+            panel.Visible = string.Equals(id, view, StringComparison.OrdinalIgnoreCase);
         }
 
-        if (view == "update")
+        if (string.Equals(view, "update", StringComparison.OrdinalIgnoreCase))
         {
-            LayoutFiles();
+            RenderFiles();
         }
 
-        if (view == "shop")
+        if (string.Equals(view, "shop", StringComparison.OrdinalIgnoreCase))
         {
             LayoutShop();
         }
 
         foreach (var (button, name) in _nav)
         {
-            var active = name == view;
+            var active = string.Equals(name, view, StringComparison.OrdinalIgnoreCase);
             button.Selected = active;
             button.ForeColor = active ? Txt : Txt2;
         }
@@ -827,10 +928,7 @@ public sealed class MainForm : Form
     private void ApplyAccent(Color accent)
     {
         _accent = accent;
-        _rows.Invalidate(true);
         _sidebar.Invalidate(true);
-        _topbar.Invalidate(true);
-        ShowView(_currentView);
         Invalidate(true);
     }
 
@@ -846,25 +944,43 @@ public sealed class MainForm : Form
             _settings.ConfigSource = nearExe;
         }
 
-        _configUrl.Text = _settings.ConfigSource;
-        _playerName.Text = _settings.PlayerName;
-        _accept.Checked = _settings.ChecksAccepted;
+        if (_configUrl is not null)
+        {
+            _configUrl.Text = _settings.ConfigSource;
+        }
+
+        if (_playerName is not null)
+        {
+            _playerName.Text = _settings.PlayerName;
+        }
+
+        if (_accept is not null)
+        {
+            _accept.Checked = _settings.ChecksAccepted;
+        }
+
         _profileName.Text = _settings.PlayerName.Length > 0 ? _settings.PlayerName : "Игрок";
 
         var steam = SteamLocator.Locate(_settings.SteamPath);
         if (steam is null || steam.Error is not null)
         {
             _profileSub.Text = "Steam/DayZ не найдены";
-            _gamePath.Text = "⚠ " + (steam?.Error ?? "Steam/DayZ не найдены. Укажите путь в настройках.");
+            if (_gamePath is not null)
+            {
+                _gamePath.Text = "⚠ " + (steam?.Error ?? "Steam/DayZ не найдены.");
+            }
         }
         else
         {
             _gameExe = SteamLocator.FindGameExe(steam.DayZDirectory) ?? "";
             _workshopRoot = steam.WorkshopDayZ;
             _profileSub.Text = _gameExe.Length > 0 ? "DayZ найден" : "DayZ_x64.exe не найден";
-            _gamePath.Text = _gameExe.Length > 0
-                ? "DayZ: " + steam.DayZDirectory
-                : "⚠ Не найден DayZ_x64.exe в " + steam.DayZDirectory;
+            if (_gamePath is not null)
+            {
+                _gamePath.Text = _gameExe.Length > 0
+                    ? "DayZ: " + steam.DayZDirectory
+                    : "⚠ Не найден DayZ_x64.exe в " + steam.DayZDirectory;
+            }
         }
 
         // Вшитый в exe конфиг (пакет панели) — приоритетнее всего.
@@ -880,21 +996,20 @@ public sealed class MainForm : Form
         {
             await LoadConfigAsync();
         }
-        else
-        {
-            ShowView("settings");
-        }
     }
 
     private async Task LoadConfigAsync()
     {
-        var source = _configUrl.Text.Trim();
+        var source = _configUrl?.Text.Trim() ?? _settings.ConfigSource;
         if (source.Length == 0)
         {
             return;
         }
 
-        _loadConfig.Enabled = false;
+        if (_loadConfig is not null)
+        {
+            _loadConfig.Enabled = false;
+        }
 
         try
         {
@@ -911,7 +1026,10 @@ public sealed class MainForm : Form
         }
         finally
         {
-            _loadConfig.Enabled = true;
+            if (_loadConfig is not null)
+            {
+                _loadConfig.Enabled = true;
+            }
         }
     }
 
@@ -929,8 +1047,8 @@ public sealed class MainForm : Form
                 _logo.Visible = true;
                 _projectTitle.Left = 68;
                 _projectSub.Left = 68;
-                _projectTitle.Width = 160;
-                _projectSub.Width = 160;
+                _projectTitle.Width = 156;
+                _projectSub.Width = 156;
             });
         }
 
@@ -939,34 +1057,68 @@ public sealed class MainForm : Form
             TryLoadImage(config.Ui.Background, "bg.img", image => { _background = image; _root.Invalidate(); });
         }
 
-        if (_playerName.Text.Length == 0 && config.Ui.DefaultName.Length > 0)
+        if (_playerName is not null && _playerName.Text.Length == 0 && config.Ui.DefaultName.Length > 0)
         {
             _playerName.Text = config.Ui.DefaultName;
             _profileName.Text = config.Ui.DefaultName;
         }
 
-        _newsText.Text = ToPlainText(config.News);
-        _supportText.Text = string.IsNullOrWhiteSpace(config.Support.Text)
-            ? "Свяжитесь с администрацией проекта по ссылкам ниже."
-            : config.Support.Text;
+        // Раскладка: своя из конфига или встроенная.
+        RenderLayout(config.Layout ?? LayoutDefaults.Create());
+
+        UpdateHeaderTexts();
+
+        if (_newsText is not null)
+        {
+            _newsText.Text = ToPlainText(config.News);
+        }
+
+        if (_supportText is not null)
+        {
+            _supportText.Text = string.IsNullOrWhiteSpace(config.Support.Text)
+                ? "Свяжитесь с администрацией проекта по ссылкам ниже."
+                : config.Support.Text;
+        }
+
+        // Новостной блок (если размещён отдельным блоком).
+        foreach (var panel in _screenPanels.Values)
+        {
+            foreach (var body in panel.Controls.Find("newsBody", true))
+            {
+                if (body is Label label)
+                {
+                    label.Text = ToPlainText(config.News);
+                }
+            }
+        }
 
         BuildChips();
         SelectServer(config.Servers.FirstOrDefault(s => s.Id == _settings.LastServerId) ?? config.Servers.FirstOrDefault());
         RenderShop(config);
     }
 
+    private void UpdateHeaderTexts()
+    {
+        _statVersion.Text = "версия: " + (typeof(MainForm).Assembly.GetName().Version?.ToString(3) ?? "—");
+
+        if (_selected is not null)
+        {
+            _statServer.Text = "сервер: " + _selected.Name;
+            _statMap.Text = "карта: " + MapLabel(_selected.Map);
+        }
+    }
+
     // ================================================================== серверы
 
-    /// <summary>Фильтры-«чипсы» по картам, встречающимся в конфиге.</summary>
     private void BuildChips()
     {
+        if (_chips is null)
+        {
+            return;
+        }
+
         _chips.Controls.Clear();
         _chip = "";
-
-        foreach (var control in _chips.Controls.OfType<Control>().ToArray())
-        {
-            control.Dispose();
-        }
 
         void Add(string value, string text)
         {
@@ -1013,10 +1165,15 @@ public sealed class MainForm : Form
 
     private void RenderServers()
     {
+        if (_rows is null)
+        {
+            return;
+        }
+
         _rows.Controls.Clear();
 
         var servers = _config?.Servers ?? [];
-        var query = _search.Text.Trim();
+        var query = _search?.Text.Trim() ?? "";
 
         var filtered = servers
             .Where(s => _chip.Length == 0 || string.Equals(s.Map, _chip, StringComparison.OrdinalIgnoreCase))
@@ -1027,20 +1184,22 @@ public sealed class MainForm : Form
                         s.Description.Contains(query, StringComparison.OrdinalIgnoreCase))
             .ToList();
 
-        _serversCount.Text = filtered.Count == servers.Count
-            ? $"всего серверов: {servers.Count}"
-            : $"показано: {filtered.Count} из {servers.Count}";
+        if (_serversCount is not null)
+        {
+            _serversCount.Text = filtered.Count == servers.Count
+                ? $"всего серверов: {servers.Count}"
+                : $"показано: {filtered.Count} из {servers.Count}";
+        }
 
         if (filtered.Count == 0)
         {
-            var empty = new Label
+            _rows.Controls.Add(new Label
             {
                 Text = servers.Count == 0 ? "В конфигурации нет серверов." : "Ничего не найдено.",
                 ForeColor = Txt3,
                 AutoSize = true,
                 Margin = new Padding(8, 12, 0, 0)
-            };
-            _rows.Controls.Add(empty);
+            });
             LayoutRows();
             return;
         }
@@ -1076,12 +1235,11 @@ public sealed class MainForm : Form
                 g.DrawPath(border, path);
             }
 
-            // Мини-обложка слева: картинка «в обрез» или градиент от цвета.
             var cover = new Rectangle(12, 12, 128, row.Height - 24);
             using (var path = RoundedPath(cover, 8))
             {
                 var color = ParseColor(server.Color, _accent);
-                if (row.Tag is ServerEntry && server.Cover.Length > 0 && _covers.TryGetValue(server.Id, out var img))
+                if (server.Cover.Length > 0 && _covers.TryGetValue(server.Id, out var img) && img is not null)
                 {
                     var old = g.Clip;
                     g.SetClip(path);
@@ -1101,8 +1259,8 @@ public sealed class MainForm : Form
 
                 using var dot = new SolidBrush(ParseColor(server.Color, _accent));
                 g.FillEllipse(dot, 20, 20, 10, 10);
-                using var nameFont = new Font("Segoe UI", 8.5f, FontStyle.Bold);
-                TextRenderer.DrawText(g, MapLabel(server.Map).ToUpperInvariant(), nameFont,
+                using var mapFont = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+                TextRenderer.DrawText(g, MapLabel(server.Map).ToUpperInvariant(), mapFont,
                     new Rectangle(cover.X + 4, cover.Bottom - 22, cover.Width - 8, 18),
                     Txt, TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix);
             }
@@ -1134,12 +1292,12 @@ public sealed class MainForm : Form
             HoverBack = Blend(_accent, Color.White, 0.16f),
             DownBack = Blend(_accent, Color.Black, 0.18f)
         };
-        play.SetBounds(0, 0, 104, 36);
-        play.Anchor = AnchorStyles.Top | AnchorStyles.Right;
         play.Click += async (_, _) => { SelectServer(server); await PlayAsync(); };
         row.Controls.Add(play);
 
-        row.Resize += (_, _) => play.SetBounds(row.Width - 116, 28, 104, 36);
+        void PlacePlay() => play.SetBounds(row.Width - 116, 28, 104, 36);
+        row.Resize += (_, _) => PlacePlay();
+        PlacePlay();
 
         if (!string.IsNullOrWhiteSpace(server.Cover) && !_covers.ContainsKey(server.Id))
         {
@@ -1161,11 +1319,13 @@ public sealed class MainForm : Form
         return row;
     }
 
-    private readonly Dictionary<string, Image> _covers = new();
-
-    /// <summary>Раскладка строк серверов в один столбец на всю ширину.</summary>
     private void LayoutRows()
     {
+        if (_rows is null || _rowsHost is null)
+        {
+            return;
+        }
+
         var width = Math.Max(300, _rowsHost.ClientSize.Width - _rowsHost.Padding.Right);
         var y = 0;
 
@@ -1189,35 +1349,34 @@ public sealed class MainForm : Form
         {
             _settings.LastServerId = server.Id;
             ConfigLoader.SaveSettings(_settings);
-            _statServer.Text = "сервер: " + server.Name;
-            _statMap.Text = "карта: " + MapLabel(server.Map);
-        }
-        else
-        {
-            _statServer.Text = "сервер —";
-            _statMap.Text = "карта —";
         }
 
-        _statVersion.Text = "версия: " + (typeof(MainForm).Assembly.GetName().Version?.ToString(3) ?? "—");
-
-        _rows.Invalidate(true);
+        UpdateHeaderTexts();
+        _rows?.Invalidate(true);
         RenderFiles();
     }
 
     // ================================================================== обновление
 
-    /// <summary>Проверяет клиентские файлы выбранного сервера (моды Workshop).</summary>
     private void CheckFiles()
     {
         if (_selected is null)
         {
-            _updateHint.Text = "Сначала выберите сервер в разделе «Серверы».";
+            if (_updateHint is not null)
+            {
+                _updateHint.Text = "Сначала выберите сервер в разделе «Серверы».";
+            }
+
             return;
         }
 
         if (_workshopRoot.Length == 0)
         {
-            _updateHint.Text = "Steam не найден — состояние файлов неизвестно.";
+            if (_updateHint is not null)
+            {
+                _updateHint.Text = "Steam не найден — состояние файлов неизвестно.";
+            }
+
             return;
         }
 
@@ -1226,32 +1385,65 @@ public sealed class MainForm : Form
         var total = states.Count;
         var percent = total == 0 ? 100 : (int)Math.Round(100.0 * (total - missing) / total);
 
-        _updateBar.Value = percent;
-        _updateHint.Text = total == 0
-            ? "У сервера нет клиентских модов — файлы в порядке."
-            : $"Проверено: {total - missing} из {total} · не хватает: {missing}";
+        if (_updateBar is not null)
+        {
+            _updateBar.Value = percent;
+        }
 
-        _updateButton.Text = missing > 0 ? "Подписаться на моды" : "Проверить файлы";
+        if (_updateHint is not null)
+        {
+            _updateHint.Text = total == 0
+                ? "У сервера нет клиентских модов — файлы в порядке."
+                : $"Проверено: {total - missing} из {total} · не хватает: {missing}";
+        }
+
+        if (_updateButton is not null)
+        {
+            _updateButton.Text = missing > 0 ? "Подписаться на моды" : "Проверить файлы";
+        }
 
         RenderFiles();
     }
 
-    /// <summary>Список клиентских файлов (модов) выбранного сервера.</summary>
     private void RenderFiles()
     {
+        if (_fileRows is null)
+        {
+            return;
+        }
+
         _fileRows.Controls.Clear();
 
         if (_selected is null)
         {
-            _updateCaption.Text = "Сервер не выбран";
-            _updateHint.Text = "Выберите сервер в разделе «Серверы».";
-            _updateBar.Value = 0;
-            _updateButton.Text = "Проверить файлы";
+            if (_updateCaption is not null)
+            {
+                _updateCaption.Text = "Сервер не выбран";
+            }
+
+            if (_updateHint is not null)
+            {
+                _updateHint.Text = "Выберите сервер в разделе «Серверы».";
+            }
+
+            if (_updateBar is not null)
+            {
+                _updateBar.Value = 0;
+            }
+
+            if (_updateButton is not null)
+            {
+                _updateButton.Text = "Проверить файлы";
+            }
+
             LayoutFiles();
             return;
         }
 
-        _updateCaption.Text = _selected.Name + " — клиентские файлы";
+        if (_updateCaption is not null)
+        {
+            _updateCaption.Text = _selected.Name + " — клиентские файлы";
+        }
 
         var states = _workshopRoot.Length > 0
             ? ModResolver.Resolve(_selected.Mods, _workshopRoot)
@@ -1259,14 +1451,13 @@ public sealed class MainForm : Form
 
         if (states.Count == 0)
         {
-            var empty = new Label
+            _fileRows.Controls.Add(new Label
             {
                 Text = "У этого сервера нет обязательных клиентских модов.",
                 ForeColor = Txt3,
                 AutoSize = true,
                 Margin = new Padding(4, 8, 0, 0)
-            };
-            _fileRows.Controls.Add(empty);
+            });
             LayoutFiles();
             return;
         }
@@ -1315,6 +1506,11 @@ public sealed class MainForm : Form
 
     private void LayoutFiles()
     {
+        if (_fileRows is null || _filesHost is null)
+        {
+            return;
+        }
+
         var width = Math.Max(320, _filesHost.ClientSize.Width - _filesHost.Padding.Right);
         var y = 0;
 
@@ -1334,20 +1530,23 @@ public sealed class MainForm : Form
 
     private void RenderShop(LauncherConfig config)
     {
+        if (_shopRows is null)
+        {
+            return;
+        }
+
         _shopRows.Controls.Clear();
-        _shopNote.Text = config.Shop.Note;
 
         var items = config.Shop.Items;
         if (items.Count == 0)
         {
-            var empty = new Label
+            _shopRows.Controls.Add(new Label
             {
                 Text = "Товары не настроены. Добавьте их в launcher.json (раздел shop) на панели.",
                 ForeColor = Txt3,
                 AutoSize = true,
                 Margin = new Padding(6, 10, 0, 0)
-            };
-            _shopRows.Controls.Add(empty);
+            });
             LayoutShop();
             return;
         }
@@ -1377,7 +1576,7 @@ public sealed class MainForm : Form
             var imgRect = new Rectangle(12, 12, card.Width - 24, 84);
             using (var path = RoundedPath(imgRect, 8))
             {
-                if (item.Image.Length > 0 && _shopImages.TryGetValue(item.Name, out var img))
+                if (item.Image.Length > 0 && _shopImages.TryGetValue(item.Name, out var img) && img is not null)
                 {
                     var old = g.Clip;
                     g.SetClip(path);
@@ -1425,17 +1624,20 @@ public sealed class MainForm : Form
             TryLoadImage(item.Image, "shop-" + Math.Abs(key.GetHashCode()) + ".img", image =>
             {
                 _shopImages[key] = image;
-                _shopRows.Invalidate(true);
+                _shopRows?.Invalidate(true);
             });
         }
 
         return card;
     }
 
-    private readonly Dictionary<string, Image> _shopImages = new();
-
     private void LayoutShop()
     {
+        if (_shopRows is null || _shopHost is null)
+        {
+            return;
+        }
+
         const int gap = 14;
         var available = Math.Max(300, _shopHost.ClientSize.Width - _shopHost.Padding.Right);
         var x = 0;
@@ -1467,26 +1669,29 @@ public sealed class MainForm : Form
     {
         if (_config is null || _selected is null)
         {
-            ShowView("settings");
             return;
         }
 
         if (_gameExe.Length == 0)
         {
-            _updateHint.Text = "⚠ DayZ не найден. Установите игру через Steam.";
             ShowView("update");
+            if (_updateHint is not null)
+            {
+                _updateHint.Text = "⚠ DayZ не найден. Установите игру через Steam.";
+            }
+
             return;
         }
 
-        if (_config.Check.Enabled && _config.Check.Required && !_accept.Checked)
+        if (_config.Check.Enabled && _config.Check.Required && _accept is not null && !_accept.Checked)
         {
             ShowView("settings");
             return;
         }
 
-        var name = _playerName.Text.Trim();
+        var name = _playerName?.Text.Trim() ?? _settings.PlayerName;
         _settings.PlayerName = name;
-        _settings.ChecksAccepted = _accept.Checked;
+        _settings.ChecksAccepted = _accept?.Checked ?? _settings.ChecksAccepted;
         ConfigLoader.SaveSettings(_settings);
 
         var server = _selected;
@@ -1496,7 +1701,11 @@ public sealed class MainForm : Form
         if (missing.Count > 0 && server.ModsRequired)
         {
             ShowView("update");
-            _updateHint.Text = $"⚠ Не хватает модов: {missing.Count}. Подпишитесь на них ниже.";
+            if (_updateHint is not null)
+            {
+                _updateHint.Text = $"⚠ Не хватает модов: {missing.Count}. Подпишитесь на них ниже.";
+            }
+
             return;
         }
 
@@ -1517,8 +1726,11 @@ public sealed class MainForm : Form
 
         if (!result.Started)
         {
-            _updateHint.Text = "⚠ Не удалось запустить: " + result.Error;
             ShowView("update");
+            if (_updateHint is not null)
+            {
+                _updateHint.Text = "⚠ Не удалось запустить: " + result.Error;
+            }
         }
     }
 
@@ -1573,6 +1785,50 @@ public sealed class MainForm : Form
 
     // ================================================================== утилиты
 
+    private FlatButton LinkButton(string text, Action onClick)
+    {
+        var b = new FlatButton
+        {
+            Text = text,
+            ForeColor = Txt,
+            BackColor = Card2,
+            BorderColor = Line,
+            Radius = 8,
+            HoverBack = Color.FromArgb(40, 255, 255, 255),
+            Size = new Size(150, 34),
+            Margin = new Padding(0, 0, 10, 0)
+        };
+        b.Click += (_, _) => onClick();
+        return b;
+    }
+
+    private FlatButton CreateNavButton(string text, string view)
+    {
+        var button = new FlatButton
+        {
+            Text = text,
+            TextAlign = ContentAlignment.MiddleLeft,
+            TextPadding = 16,
+            ForeColor = Txt2,
+            Font = new Font("Segoe UI", 10f),
+            Radius = 9,
+            HoverBack = Color.FromArgb(26, 255, 255, 255),
+            SelectedBack = Blend(_accent, Side, 0.74f)
+        };
+
+        button.Click += (_, _) => ShowView(view);
+        return button;
+    }
+
+    private static Label FieldLabel(string text, int x, int y) => new()
+    {
+        Text = text,
+        AutoSize = true,
+        ForeColor = Txt3,
+        BackColor = Color.Transparent,
+        Location = new Point(x, y)
+    };
+
     private static Color Blend(Color a, Color b, float t) => Color.FromArgb(
         (int)(a.R * (1 - t) + b.R * t),
         (int)(a.G * (1 - t) + b.G * t),
@@ -1619,7 +1875,6 @@ public sealed class MainForm : Form
         return path;
     }
 
-    /// <summary>Понятное название карты из идентификатора (как в панели).</summary>
     private static string MapLabel(string? map) => map switch
     {
         "chernarusplus" => "Черноруссия",
@@ -1631,10 +1886,6 @@ public sealed class MainForm : Form
         _ => string.IsNullOrWhiteSpace(map) ? "" : map
     };
 
-    /// <summary>
-    /// Markdown-разметка новостей → читаемый текст. Label форматирование не
-    /// умеет, поэтому убираем только служебные символы.
-    /// </summary>
     private static string ToPlainText(string markdown)
     {
         if (string.IsNullOrEmpty(markdown))
@@ -1668,10 +1919,7 @@ public sealed class MainForm : Form
         }
     }
 
-    /// <summary>
-    /// Корневая панель: рисует фото-фон «в обрез» и затемняет его, чтобы
-    /// текст читался. Дочерние элементы с прозрачным фоном показывают её.
-    /// </summary>
+    /// <summary>Корневая панель: рисует фото-фон и затемняет его.</summary>
     private sealed class BackdropPanel : Panel
     {
         private readonly Func<Image?> _image;
