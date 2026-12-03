@@ -88,4 +88,26 @@ $first = Join-Path $targets[0] "DayZPulseLauncher.exe"
 $mb = [Math]::Round((Get-Item $first).Length / 1MB, 1)
 Write-Host ""
 Write-Host "Готово: $first ($mb МБ)" -ForegroundColor Green
+
+# Манифест для сайта: панель по кнопке «Скачать лаунчер» тянет exe
+# из /download/DayZPulseLauncher.exe и сверяется с launcher-version.json.
+$siteDir = Join-Path $root "site"
+New-Item -ItemType Directory -Path $siteDir -Force | Out-Null
+Copy-Item $first (Join-Path $siteDir "DayZPulseLauncher.exe") -Force
+
+$version = ([xml](Get-Content $project)).Project.PropertyGroup.Version | Select-Object -First 1
+if ([string]::IsNullOrWhiteSpace($version)) { $version = "0.0.0" }
+
+$sha = (Get-FileHash $first -Algorithm SHA256).Hash.ToLower()
+$meta = [ordered]@{
+    name    = "DayZ Pulse Launcher"
+    version = $version
+    updated = (Get-Date -Format "yyyy-MM-dd")
+    size    = (Get-Item $first).Length
+    sha256  = $sha
+}
+[System.IO.File]::WriteAllText((Join-Path $siteDir "launcher-version.json"),
+    ($meta | ConvertTo-Json), (New-Object System.Text.UTF8Encoding($false)))
+
+Write-Host "Для сайта: $siteDir\DayZPulseLauncher.exe ($mb МБ) и launcher-version.json (v$version)" -ForegroundColor Cyan
 Write-Host "Теперь в панели на вкладке «Лаунчер» доступна кнопка «Собрать лаунчер»." -ForegroundColor Cyan
