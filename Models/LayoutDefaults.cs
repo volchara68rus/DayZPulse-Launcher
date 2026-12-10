@@ -12,27 +12,27 @@ public static class LayoutDefaults
     /// <summary>Собирает раскладку по умолчанию (экраны и блоки).</summary>
     public static LayoutInfo Create()
     {
-        var layout = new LayoutInfo { Width = 980, Height = 664 };
+        // Координаты — в области контента (окно минус верхняя полоса).
+        var layout = new LayoutInfo { Width = 1180, Height = 656 };
 
-        Screen(layout, "servers", "Серверы", "🖧",
-            Block(BlockTypes.Header, 0, 0, 980, 56),
-            Block(BlockTypes.ServerList, 20, 72, 940, 572));
+        Screen(layout, "servers", "Серверы", "▤",
+            Block(BlockTypes.Hero, 30, 24, 1120, 196),
+            Block(BlockTypes.ServerList, 30, 240, 1120, 392));
+
+        Screen(layout, "news", "Новости", "📰",
+            Block(BlockTypes.News, 30, 24, 1120, 608));
 
         Screen(layout, "update", "Обновление", "⭳",
-            Block(BlockTypes.Header, 0, 0, 980, 56),
-            Block(BlockTypes.Checks, 20, 72, 940, 572));
+            Block(BlockTypes.Checks, 30, 24, 1120, 608));
 
         Screen(layout, "shop", "Магазин", "🛒",
-            Block(BlockTypes.Header, 0, 0, 980, 56),
-            Block(BlockTypes.Shop, 20, 72, 940, 572));
-
-        Screen(layout, "settings", "Настройки", "⚙",
-            Block(BlockTypes.Header, 0, 0, 980, 56),
-            Block(BlockTypes.Settings, 20, 72, 940, 572));
+            Block(BlockTypes.Shop, 30, 24, 1120, 608));
 
         Screen(layout, "support", "Поддержка", "☎",
-            Block(BlockTypes.Header, 0, 0, 980, 56),
-            Block(BlockTypes.Support, 20, 72, 940, 572));
+            Block(BlockTypes.Support, 30, 24, 1120, 608));
+
+        Screen(layout, "settings", "Настройки", "⚙",
+            Block(BlockTypes.Settings, 30, 24, 1120, 608));
 
         return layout;
     }

@@ -1,6 +1,5 @@
 using System.Text.Json;
 using DayZPulseLauncher.Models;
-
 namespace DayZPulseLauncher.Services;
 
 /// <summary>
@@ -144,8 +143,86 @@ public static class ConfigLoader
         }
     }
 
-    private static LauncherConfig? TryReadCache()
+    /// <summary>Текущая лента новостей, загруженная с панели онлайн.</summary>
+    public static IReadOnlyList<NewsItem>? LiveNews { get; private set; }
+
+    /// <summary>Текст новостей (устаревшее поле) с панели.</summary>
+    public static string? LiveNewsText { get; private set; }
+
+    /// <summary>Акцент, фон и лого с панели (если заданы онлайн).</summary>
+    public static string? LiveAccent { get; private set; }
+    public static string? LiveBackground { get; private set; }
+    public static string? LiveLogo { get; private set; }
+    public static string? LiveTitle { get; private set; }
+    public static string? LiveDescription { get; private set; }
+    public static bool? LiveShowSubtitle { get; private set; }
+
+    /// <summary>
+    /// Тянет ленту новостей и оформление с панели онлайн (эндпоинт
+    /// <c>/launcher/news</c>). Возвращает true, если данные получены.
+    /// Лаунчер вызывает это при старте: правки в панели видны игрокам сразу.
+    /// </summary>
+    public static async Task<bool> RefreshLiveAsync(string url)
     {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+            var json = await http.GetStringAsync(url);
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+
+            if (root.TryGetProperty("title", out var title))
+            {
+                LiveTitle = title.GetString();
+            }
+
+            if (root.TryGetProperty("description", out var desc))
+            {
+                LiveDescription = desc.GetString();
+            }
+
+            if (root.TryGetProperty("showSubtitle", out var show) &&
+                (show.ValueKind == JsonValueKind.True || show.ValueKind == JsonValueKind.False))
+            {
+                LiveShowSubtitle = show.GetBoolean();
+            }
+
+            if (root.TryGetProperty("accent", out var accent))
+            {
+                LiveAccent = accent.GetString();
+            }
+
+            if (root.TryGetProperty("background", out var bg))
+            {
+                LiveBackground = bg.GetString();
+            }
+
+            if (root.TryGetProperty("logo", out var logo))
+            {
+                LiveLogo = logo.GetString();
+            }
+
+            if (root.TryGetProperty("news", out var news) && news.ValueKind == JsonValueKind.Array)
+            {
+                var items = news.Deserialize<List<NewsItem>>(Options) ?? [];
+                LiveNews = items;
+            }
+
+            return true;
+        }
+        catch
+        {
+            // Нет сети/панель недоступна — остаются вшитые новости.
+            return false;
+        }
+    }
+
+    private static LauncherConfig? TryReadCache()    {
         try
         {
             if (!File.Exists(CachePath))

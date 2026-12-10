@@ -52,6 +52,7 @@ public sealed class BlockInfo
 public static class BlockTypes
 {
     public const string Header = "header";
+    public const string Hero = "hero";
     public const string ServerList = "serverList";
     public const string News = "news";
     public const string Shop = "shop";

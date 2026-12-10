@@ -13,8 +13,21 @@ public sealed class LauncherConfig
     public string Title { get; set; } = "DayZ Pulse";
 
     public string Description { get; set; } = "";
+
+    /// <summary>Показывать подзаголовок под названием проекта в верхней полосе.</summary>
+    public bool ShowSubtitle { get; set; }
+
+    /// <summary>Новости в формате Markdown (старое поле, для совместимости).</summary>
     public string News { get; set; } = "";
 
+    /// <summary>
+    /// Адрес ленты новостей на панели: лаунчер тянет её онлайн, чтобы правки
+    /// в панели сразу видели игроки. Пусто — берутся вшитые newsItems.
+    /// </summary>
+    public string NewsUrl { get; set; } = "";
+
+    /// <summary>Список новостей проекта: заголовок, дата, текст, картинка.</summary>
+    public List<NewsItem> NewsItems { get; set; } = [];
     public List<ServerEntry> Servers { get; set; } = [];
 
     public LinksInfo Links { get; set; } = new();
@@ -60,6 +73,16 @@ public sealed class ServerEntry
 
     /// <summary>Телеметрия конкретного сервера (у каждого свой токен).</summary>
     public TelemetryInfo Telemetry { get; set; } = new();
+}
+
+public sealed class NewsItem
+{
+    public string Title { get; set; } = "";
+    public string Text { get; set; } = "";
+    public string Date { get; set; } = "";
+    public string Tag { get; set; } = "";
+    public string Image { get; set; } = "";
+    public bool Pinned { get; set; }
 }
 
 public sealed class ModInfo

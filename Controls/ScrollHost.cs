@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
@@ -25,12 +26,28 @@ public sealed class ScrollHost : Panel
             ControlStyles.UserPaint |
             ControlStyles.AllPaintingInWmPaint |
             ControlStyles.OptimizedDoubleBuffer |
-            ControlStyles.ResizeRedraw |
-            ControlStyles.SupportsTransparentBackColor,
+            ControlStyles.ResizeRedraw,
             true);
 
-        BackColor = Color.Transparent;
+        BackColor = Color.FromArgb(9, 11, 15);
         Padding = new Padding(0, 0, 10, 0);
+    }
+
+    /// <summary>Источник фона окна, если хост должен быть «прозрачным».</summary>
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public AuroraBackdrop? Backdrop { get; set; }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        if (Backdrop is null)
+        {
+            base.OnPaintBackground(e);
+            return;
+        }
+
+        var screen = PointToScreen(Point.Empty);
+        var origin = Backdrop.PointToClient(screen);
+        Backdrop.PaintRegion(e.Graphics, ClientRectangle, new Point(-origin.X, -origin.Y));
     }
 
     /// <summary>Цвет ползунка.</summary>
