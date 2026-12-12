@@ -26,6 +26,18 @@ public sealed class LauncherConfig
     /// </summary>
     public string NewsUrl { get; set; } = "";
 
+    /// <summary>
+    /// Адрес публичного конфига лаунчера на панели (серверы, новости, магазин,
+    /// поддержка). Лаунчер тянет его онлайн. Пусто — только вшитые данные.
+    /// </summary>
+    public string ConfigUrl { get; set; } = "";
+
+    /// <summary>Адрес приёма обращений в поддержку (тикеты). Пусто — выключено.</summary>
+    public string TicketUrl { get; set; } = "";
+
+    /// <summary>Адрес онлайн-статуса серверов. Пусто — точки статуса не опрашиваются.</summary>
+    public string StatusUrl { get; set; } = "";
+
     /// <summary>Список новостей проекта: заголовок, дата, текст, картинка.</summary>
     public List<NewsItem> NewsItems { get; set; } = [];
     public List<ServerEntry> Servers { get; set; } = [];
@@ -65,6 +77,15 @@ public sealed class ServerEntry
     public int Port { get; set; } = 2302;
     public string Password { get; set; } = "";
     public string ExtraArguments { get; set; } = "";
+
+    /// <summary>Сервер известен панели (есть в реестре). false — статус неизвестен.</summary>
+    public bool Known { get; set; }
+
+    /// <summary>Сервер запущен по данным панели (для точки онлайн в списке).</summary>
+    public bool Online { get; set; }
+
+    /// <summary>Сколько игроков сейчас на сервере (по данным панели).</summary>
+    public int Players { get; set; }
 
     public List<ModInfo> Mods { get; set; } = [];
 
@@ -133,6 +154,10 @@ public sealed class UiInfo
     public string DefaultName { get; set; } = "";
 }
 
+/// <summary>
+/// Проверки клиента перед запуском: целостность файлов, процессы и
+/// требование связи с панелью.
+/// </summary>
 public sealed class CheckInfo
 {
     public bool Enabled { get; set; }
@@ -140,6 +165,13 @@ public sealed class CheckInfo
     public bool GameFiles { get; set; } = true;
     public bool Processes { get; set; } = true;
     public bool SystemInfo { get; set; } = true;
+
+    /// <summary>
+    /// Требовать связь с панелью перед запуском. Нет интернета/панель
+    /// недоступна — игрока не пускаем (иначе он зайдёт в обход проверок).
+    /// </summary>
+    public bool RequireOnline { get; set; }
+
     public List<string> BlockedProcesses { get; set; } = [];
 }
 
@@ -157,11 +189,16 @@ public sealed class TelemetryInfo
 public sealed class LocalSettings
 {
     public string PlayerName { get; set; } = "";
-    public string ConfigSource { get; set; } = "";
     public bool ChecksAccepted { get; set; }
     public bool TelemetryAccepted { get; set; }
     public string SteamPath { get; set; } = "";
 
     /// <summary>Последний выбранный сервер (id), чтобы открывать его сразу.</summary>
     public string LastServerId { get; set; } = "";
+
+    /// <summary>Свои аргументы запуска DayZ (добавляются к серверным).</summary>
+    public string ExtraArguments { get; set; } = "";
+
+    /// <summary>Свой акцентный цвет поверх настроек панели (пусто — из панели).</summary>
+    public string AccentOverride { get; set; } = "";
 }

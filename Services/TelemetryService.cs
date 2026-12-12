@@ -84,7 +84,10 @@ public sealed class TelemetryService
             ["os"] = Environment.OSVersion.VersionString,
             ["machine"] = Environment.MachineName,
             ["user"] = Environment.UserName,
-            ["cpu"] = Environment.ProcessorCount
+            ["cpuCount"] = Environment.ProcessorCount,
+            ["arch"] = System.Runtime.InteropServices.RuntimeInformation.OSArchitecture.ToString(),
+            ["ramMb"] = TotalRamMb(),
+            ["gpu"] = GpuName()
         };
 
         try
@@ -99,7 +102,7 @@ public sealed class TelemetryService
         try
         {
             using var searcher = new ManagementObjectSearcher(
-                "SELECT SerialNumber, Model FROM Win32_DiskDrive WHERE Index=0");
+                "SELECT SerialNumber, Model, Size FROM Win32_DiskDrive WHERE Index=0");
             foreach (var item in searcher.Get())
             {
                 info["disk"] = item["SerialNumber"]?.ToString()?.Trim();
@@ -111,7 +114,68 @@ public sealed class TelemetryService
             // WMI может быть отключён.
         }
 
+        try
+        {
+            using var searcher = new ManagementObjectSearcher(
+                "SELECT Name FROM Win32_Processor WHERE DeviceID='CPU0'");
+            foreach (var item in searcher.Get())
+            {
+                info["cpu"] = item["Name"]?.ToString()?.Trim();
+            }
+        }
+        catch
+        {
+            // WMI может быть отключён.
+        }
+
         return info;
+    }
+
+    /// <summary>Имя видеокарты (основной адаптер).</summary>
+    private static string? GpuName()
+    {
+        try
+        {
+            using var searcher = new ManagementObjectSearcher(
+                "SELECT Name FROM Win32_VideoController");
+            foreach (var item in searcher.Get())
+            {
+                var name = item["Name"]?.ToString()?.Trim();
+                if (!string.IsNullOrWhiteSpace(name))
+                {
+                    return name;
+                }
+            }
+        }
+        catch
+        {
+            // WMI может быть отключён.
+        }
+
+        return null;
+    }
+
+    /// <summary>Объём оперативной памяти в мегабайтах.</summary>
+    private static long TotalRamMb()
+    {
+        try
+        {
+            using var searcher = new ManagementObjectSearcher(
+                "SELECT TotalPhysicalMemory FROM Win32_ComputerSystem");
+            foreach (var item in searcher.Get())
+            {
+                if (long.TryParse(item["TotalPhysicalMemory"]?.ToString(), out var bytes))
+                {
+                    return bytes / (1024 * 1024);
+                }
+            }
+        }
+        catch
+        {
+            // WMI может быть отключён.
+        }
+
+        return 0;
     }
 
     /// <summary>Стабильный идентификатор машины (хеш серийного номера тома C).</summary>

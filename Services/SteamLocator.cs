@@ -53,10 +53,15 @@ public static partial class SteamLocator
         return new Locations(steam, dayz, workshopAlt, null);
     }
 
-    /// <summary>Путь к исполняемому файлу игры.</summary>
+    /// <summary>
+    /// Путь к исполняемому файлу игры. Приоритет — <c>DayZ_BE.exe</c>: это
+    /// лаунчер BattlEye, именно его запускают Steam и сторонние лаунчеры. Прямой
+    /// запуск <c>DayZ_x64.exe</c> оставляет BattlEye неподключённым, и сервер
+    /// выкидывает игрока с кодом 0x000400F0 «Game restart required».
+    /// </summary>
     public static string? FindGameExe(string dayzDirectory)
     {
-        foreach (var name in new[] { "DayZ_x64.exe", "DayZ_BE.exe", "DayZ.exe" })
+        foreach (var name in new[] { "DayZ_BE.exe", "DayZ_x64.exe", "DayZ.exe" })
         {
             var path = Path.Combine(dayzDirectory, name);
             if (File.Exists(path))
@@ -66,6 +71,21 @@ public static partial class SteamLocator
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Путь к steam.exe. Нужен, чтобы запускать игру через Steam: только так
+    /// подключается BattlEye (прямой запуск DayZ_x64.exe даёт кик 0x000400F0).
+    /// </summary>
+    public static string? FindSteamExe(string steamRoot)
+    {
+        if (string.IsNullOrWhiteSpace(steamRoot))
+        {
+            return null;
+        }
+
+        var path = Path.Combine(steamRoot, "steam.exe");
+        return File.Exists(path) ? path : null;
     }
 
     /// <summary>Корень Steam из реестра (HKLM/HKCU).</summary>

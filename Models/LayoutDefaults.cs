@@ -32,7 +32,7 @@ public static class LayoutDefaults
             Block(BlockTypes.Support, 30, 24, 1120, 608));
 
         Screen(layout, "settings", "Настройки", "⚙",
-            Block(BlockTypes.Settings, 30, 24, 1120, 608));
+            Block(BlockTypes.Settings, 30, 24, 1120, 740));
 
         return layout;
     }

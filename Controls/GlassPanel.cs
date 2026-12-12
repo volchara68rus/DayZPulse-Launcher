@@ -24,7 +24,6 @@ public sealed class GlassPanel : Panel
         BackColor = Color.FromArgb(9, 11, 15);
         backdrop?.RegisterSurface(this);
     }
-
     /// <summary>Источник фона окна.</summary>
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public AuroraBackdrop? Backdrop { get; set; }
